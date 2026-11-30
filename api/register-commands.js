@@ -30,6 +30,7 @@ const GAMES = [
   { name: "🏍️ Mahanakhon Racing", value: "mahanakhon" },
   { name: "🗡️ Anime Crusaders X", value: "acx" },
   { name: "🐔 AoT:R ไก่ตัน", value: "aotrkt" },
+  { name: "👻 The Pran", value: "thepran" },
 ];
 
 const UPDATE_TYPES = [

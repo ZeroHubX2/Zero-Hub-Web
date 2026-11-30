@@ -30,6 +30,7 @@ const SCRIPT_FILES = (() => {
     mahanakhon: "mahanakhon.lua",
     acx: "acx.lua",
     aotrkt: "aotrkt.lua",
+    thepran: "thepran.lua",
   };
   try {
     return { ...defaults, ...JSON.parse(env("SCRIPT_FILES", "{}")) };
@@ -2623,6 +2624,7 @@ const PANEL_GAMES = [
   ["🏍️", "Mahanakhon Racing"],
   ["🗡️", "Anime Crusaders X"],
   ["🐔", "AoT:R ไก่ตัน (ทดสอบฟรี)"],
+  ["👻", "The Pran"],
 ];
 // ไก่ตัน config shown in Get Script (needs the main key + the ไก่ตัน key)
 const KAITAN_CONFIG = `getgenv().ZeroHub = { Key = "คีย์หลักของคุณ", KaitanKey = "${KAITAN_FREE_KEY}", LoaderUI = false, Kaitan = true }\n${LOADSTRING}`;
@@ -2916,6 +2918,7 @@ const UPDATE_GAMES = [
   { id: "mahanakhon", e: "🏍️", n: "Mahanakhon Racing" },
   { id: "acx", e: "🗡️", n: "Anime Crusaders X" },
   { id: "aotrkt", e: "🐔", n: "AoT:R ไก่ตัน" },
+  { id: "thepran", e: "👻", n: "The Pran" },
 ];
 const UPDATE_TYPES = {
   major: { e: "🚀", th: "อัปเดตใหญ่", en: "Major Update", color: 0x8b5cf6 },
@@ -3598,7 +3601,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "acx-core-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "thepran-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
