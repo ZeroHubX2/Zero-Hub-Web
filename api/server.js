@@ -3664,7 +3664,7 @@ async function statusMessage() {
                 .map((s) => `${s.e} ${s.b}`)
                 .join(" · ")}\n-# 🔄 อัปเดตอัตโนมัติทุก 5 นาที · เช็กล่าสุด <t:${now}:R>`
           ),
-          row(btn("รับสคริปต์", "📜", 3, "zh:script"), btn("รีเฟรช", "🔄", 2, "zh:st:ref"), btn("เว็บไซต์", "🌐", 5, SHOP_URL), btn("จัดการ", "⚙️", 2, "zh:st:menu")),
+          row(btn("รับสคริปต์", "📜", 3, "zh:script"), btn("รีเฟรช", "🔄", 2, "zh:st:ref"), btn("เว็บไซต์", "🌐", 5, SHOP_URL)),
         ],
       },
     ],
@@ -3768,7 +3768,7 @@ function stGameOf(id) {
   return id === "all" ? ST_LOADER : ST_GAMES.find((g) => g.id === id);
 }
 function stPanel(components) {
-  return { flags: 64 | (1 << 15), components: [{ type: 17, accent_color: PANEL_COLOR, components }] };
+  return { flags: 1 << 15, components: [{ type: 17, accent_color: PANEL_COLOR, components }] };
 }
 function stMenu(note) {
   const opt = (g) => {
@@ -3776,7 +3776,7 @@ function stMenu(note) {
     return { label: g.n.slice(0, 100), value: g.id, emoji: { name: g.e }, description: `${ST_STATES[st.s].e} ${ST_STATES[st.s].th}${st.n ? ` · ${st.n}` : ""}`.slice(0, 100) };
   };
   return stPanel([
-    text(`### ⚙️ จัดการสถานะสคริปต์${note ? `\n${note}` : ""}\n-# เลือกเกมด้านล่าง แล้วกดสถานะที่ต้องการ การ์ดในห้องสถานะจะเปลี่ยนทันที`),
+    text(`### ⚙️ จัดการสถานะสคริปต์${note ? `\n${note}` : ""}\n-# 🔒 แผงนี้ใช้ได้เฉพาะแอดมิน · เลือกเกมด้านล่าง แล้วกดสถานะ การ์ดในห้อง script-status จะเปลี่ยนทันที`),
     row({ type: 3, custom_id: "zh:st:pick", placeholder: "🎮 เลือกเกมที่จะเปลี่ยนสถานะ", options: ST_GAMES.map(opt) }),
     row(btn("ทุกเกมใช้งานได้ปกติ", "🟢", 3, "zh:st:allok"), btn("รีเฟรชการ์ดทั้งหมด", "🔄", 2, "zh:st:ref2")),
   ]);
@@ -3802,7 +3802,7 @@ async function handleStatusButton(res, body, id) {
   }
   if (!discordIsAdmin(body.member)) return send(res, 200, { type: 4, data: { flags: 64, content: "ปุ่มนี้สำหรับแอดมินเท่านั้น 🔒" } });
   await loadStatus().catch(() => {});
-  if (act === "menu") return send(res, 200, { type: 4, data: stMenu() });
+  if (act === "menu") return send(res, 200, { type: 4, data: { ...stMenu(), flags: 64 | (1 << 15) } });
   if (act === "back") return send(res, 200, { type: 7, data: stMenu() });
   if (act === "pick") {
     const g = ((body.data && body.data.values) || [])[0];
@@ -3856,14 +3856,23 @@ async function handleStatusModal(res, body, g) {
 
 async function handleStatusCommand(res, body) {
   if (!discordIsAdmin(body.member)) return send(res, 200, { type: 4, data: { flags: 64, content: "คำสั่งนี้สำหรับแอดมินเท่านั้น" } });
-  const sub = ((body.data && body.data.options) || [])[0] || { name: "panel" };
+  const sub = ((body.data && body.data.options) || [])[0] || { name: "manager" };
   const o = optionsOf(sub);
   await loadStatus().catch(() => {});
-  if (sub.name === "panel") return send(res, 200, { type: 4, data: stMenu() });
+  if (sub.name === "manager") {
+    // a permanent control panel in this (private) channel; every press edits it in place
+    try {
+      await Promise.race([discordApi(`/channels/${body.channel_id}/messages`, "POST", stMenu()), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 2200))]);
+      return send(res, 200, { type: 4, data: { flags: 64, content: "🎛️ วางแผงจัดการสถานะในห้องนี้แล้ว ✅\n-# ตั้งห้องนี้ให้เห็นแค่คุณ (ปิด ดูช่อง ของ @everyone) แผงนี้ใช้ได้เฉพาะแอดมินอยู่แล้ว" } });
+    } catch (err) {
+      if (/discord 403/.test(err.message)) return send(res, 200, { type: 4, data: { flags: 64, content: "วางแผงไม่สำเร็จ ❌ ให้บอทมีสิทธิ์ ดูช่อง + ส่งข้อความ ในห้องนี้ก่อน" } });
+      return send(res, 200, { type: 4, data: stMenu() });
+    }
+  }
   if (sub.name === "set") {
     if (!stGameOf(o.game) || !ST_STATES[o.state]) return send(res, 200, { type: 4, data: { flags: 64, content: "เลือกเกมหรือสถานะไม่ถูกต้อง" } });
     await setGameStatus(o.game, o.state, o.note);
-    return send(res, 200, { type: 4, data: stGamePanel(o.game, "✅ บันทึกแล้ว · การ์ดสถานะกำลังอัปเดต") });
+    return send(res, 200, { type: 4, data: { ...stGamePanel(o.game, "✅ บันทึกแล้ว · การ์ดสถานะกำลังอัปเดต"), flags: 64 | (1 << 15) } });
   }
   if (sub.name === "post") {
     if (!body.guild_id) return send(res, 200, { type: 4, data: { flags: 64, content: "ใช้ในเซิร์ฟเวอร์เท่านั้น" } });
@@ -3979,7 +3988,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-3" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-4" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);

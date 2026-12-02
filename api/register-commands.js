@@ -265,7 +265,7 @@ const commands = [
           { type: STRING, name: "note", description: "หมายเหตุใต้ชื่อเกม (เว้นว่าง = คงเดิม)", max_length: 160 },
         ],
       },
-      { type: 1, name: "panel", description: "เปิดเมนูจัดการสถานะ (เห็นแค่คุณ)" },
+      { type: 1, name: "manager", description: "วางแผงจัดการสถานะแบบถาวรในห้องนี้ (ใช้ในห้องส่วนตัว)" },
     ],
   },
 ];
