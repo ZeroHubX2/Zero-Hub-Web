@@ -1971,6 +1971,27 @@ async function handleAdmin(req, res, cors, path, url) {
   if (req.method === "GET" && path === "/api/admin/tiers") {
     return send(res, 200, { ok: true, tiers: await getTiers(true) }, cors);
   }
+  if (req.method === "GET" && path === "/api/admin/status") {
+    await loadStatus();
+    return send(res, 200, { ok: true, state: stState, posts: await getStPosts(), core: await probeCore() }, cors);
+  }
+  if (req.method === "POST" && path === "/api/admin/status/setup") {
+    const b = await readJson(req);
+    if (!/^\d+$/.test(String(b.guild || ""))) return send(res, 400, { ok: false, error: "guild?" }, cors);
+    try {
+      return send(res, 200, { ok: true, ...(await setupStatusChannel(String(b.guild), { name: b.name, category: b.category, channel: b.channel })) }, cors);
+    } catch (err) {
+      return send(res, 200, { ok: false, error: String(err.message).slice(0, 300) }, cors);
+    }
+  }
+  if (req.method === "POST" && path === "/api/admin/status/set") {
+    const b = await readJson(req);
+    try {
+      return send(res, 200, { ok: true, game: await setGameStatus(String(b.game || ""), String(b.state || ""), b.note) }, cors);
+    } catch (err) {
+      return send(res, 400, { ok: false, error: err.message }, cors);
+    }
+  }
   if (req.method === "GET" && path === "/api/admin/diag") {
     const t0 = Date.now();
     try {
@@ -2585,6 +2606,7 @@ async function handleInteraction(req, res) {
   if (name === "panel") return handlePanelCommand(res, body);
   if (name === "update") return handleUpdateCommand(res, body);
   if (name === "website") return handleWebsiteCommand(res, body);
+  if (name === "status") return handleStatusCommand(res, body);
   if (name === "addemoji") {
     if (!discordIsAdmin(body.member)) return send(res, 200, { type: 4, data: { flags: 64, content: "คำสั่งนี้สำหรับแอดมินเท่านั้น" } });
     return deferred(res, body, () => addAppEmoji(optionsOf(body.data), (body.data && body.data.resolved) || {}), "addemoji");
@@ -2791,6 +2813,7 @@ async function handlePanelButton(res, body) {
   const id = body.data && body.data.custom_id;
   const L = langOf(body);
   if (id && id.startsWith("zh:upd:")) return handleUpdateButton(res, body, id);
+  if (id && id.startsWith("zh:st:")) return handleStatusButton(res, body, id);
   if (id === "zh:redeem") return send(res, 200, keyModal("zh:redeem_modal", T(L, "แลกคีย์", "Redeem Key"), true, L));
   if (id === "zh:reset") return send(res, 200, keyModal("zh:reset_modal", T(L, "ย้ายเครื่อง (รีเซ็ต HWID)", "Reset HWID"), false, L));
   if (id === "zh:script") {
@@ -2892,6 +2915,7 @@ function modalValue(body) {
 async function handlePanelModal(res, body) {
   const id = body.data && body.data.custom_id;
   if (id && id.startsWith("zh:updm:")) return handleUpdateModal(res, body, id.slice(8));
+  if (id && id.startsWith("zh:stm:")) return handleStatusModal(res, body, id.slice(7));
   const key = modalValue(body);
   const L = langOf(body);
   if (id === "zh:redeem_modal") return deferred(res, body, () => runCommand("redeem", { key }, body.member, body.user, L), "panel-redeem");
@@ -3307,6 +3331,9 @@ async function postUpdate(id, d) {
   log.push({ n: d.no, gd: d.guild, g: d.game, v: d.version, ty: d.type, st: d.status, c: posted.channel_id || d.channel, m: posted.id, t: d.postedAt, by: d.uid, k: counts, f: d.fields });
   await saveUpdLog(log).catch((err) => console.error("update log save:", err.message));
   updDrafts.delete(id);
+  // keep the status channel in sync with the status chosen in /update
+  if (["ok", "partial", "down", "test"].includes(d.status)) setGameStatus(d.game, d.status).catch((err) => console.error("status from update:", err.message));
+  else refreshStatusPosts().catch(() => {});
   // Extras run after the reply; a failure in one never blocks the others.
   (async () => {
     if (d.chanType === 5) await discordApi(`/channels/${d.channel}/messages/${posted.id}/crosspost`, "POST").catch((err) => console.error("update crosspost:", err.message));
@@ -3507,6 +3534,372 @@ async function refreshWebPosts() {
   webSig = sig;
 }
 
+// ───────────── /status: live script status channel ─────────────
+// Per-game state lives in shop_meta.status ({ games: { id: { s, n, t } } }); posted cards in shop_meta.statusposts.
+// Cards refresh every 5 min (core service probes + "checked" time) and right after any change.
+// The channel name follows the overall state (🟢/🟡/🔴・สถานะสคริปต์) when the bot created the channel.
+const ST_STATES = {
+  ok: { e: "🟢", tag: "ONLINE", th: "ใช้งานได้ปกติ", b: "ใช้ได้", sq: "🟩" },
+  partial: { e: "🟡", tag: "PARTIAL", th: "ใช้ได้บางส่วน", b: "บางส่วน", sq: "🟨" },
+  maint: { e: "🛠️", tag: "FIXING", th: "กำลังแก้ไข / ปิดปรับปรุง", b: "กำลังแก้", sq: "🟧" },
+  down: { e: "🔴", tag: "DOWN", th: "ใช้งานไม่ได้ชั่วคราว", b: "ใช้ไม่ได้", sq: "🟥" },
+  test: { e: "🧪", tag: "BETA", th: "กำลังทดสอบ", b: "ทดสอบ", sq: "🟦" },
+};
+const ST_GAMES = UPDATE_GAMES.filter((g) => g.id !== "all");
+const ST_LOADER = { id: "all", e: "🌐", n: "ตัวโหลด Zero Hub (ทุกเกม)" };
+const ST_BASE_NAME = "สถานะสคริปต์";
+const ST_TAG_W = Math.max(...Object.values(ST_STATES).map((s) => s.tag.length));
+
+let stState = null;
+async function loadStatus() {
+  if (stState) return stState;
+  const [meta] = await db("shop_meta?select=v&k=eq.status");
+  let v = {};
+  try {
+    v = JSON.parse(meta ? meta.v : "{}") || {};
+  } catch {}
+  stState = { games: v.games && typeof v.games === "object" ? v.games : {} };
+  return stState;
+}
+function stOf(id) {
+  const g = (stState && stState.games[id]) || {};
+  return { s: ST_STATES[g.s] ? g.s : "ok", n: g.n || "", t: g.t || 0 };
+}
+async function saveStatus() {
+  await db("shop_meta", { method: "POST", body: { k: "status", v: JSON.stringify(stState) }, prefer: "resolution=merge-duplicates" });
+}
+async function setGameStatus(id, s, note) {
+  if (!ST_STATES[s] || !stGameOf(id)) throw new Error("bad game/state");
+  await loadStatus();
+  const prev = stOf(id);
+  const n = note === undefined ? (s === "ok" ? "" : prev.n) : String(note || "").replace(/\s+/g, " ").trim().slice(0, 160);
+  stState.games[id] = { s, n, t: prev.s !== s || !prev.t ? Date.now() : prev.t };
+  await saveStatus();
+  refreshStatusPosts().catch((err) => console.error("status refresh:", err.message));
+  return stState.games[id];
+}
+
+let stCore = { at: 0, db: null, cdn: null, web: null };
+async function stProbe(url) {
+  const t0 = Date.now();
+  try {
+    const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(6000) });
+    if (r.body) r.body.cancel().catch(() => {});
+    return { ok: r.status < 500, ms: Date.now() - t0 };
+  } catch {
+    return { ok: false, ms: null };
+  }
+}
+async function probeCore() {
+  const t0 = Date.now();
+  const dbp = db("shop_meta?select=k&k=eq.status").then(
+    () => ({ ok: true, ms: Date.now() - t0 }),
+    () => ({ ok: false, ms: null })
+  );
+  const [d, c, w] = await Promise.all([dbp, CDN_URL ? stProbe(`${CDN_URL}/`) : Promise.resolve(null), stProbe(SHOP_URL)]);
+  stCore = { at: Date.now(), db: d, cdn: c, web: w };
+  return stCore;
+}
+
+function stHead() {
+  const all = [stOf("all"), ...ST_GAMES.map((g) => stOf(g.id))];
+  const n = (s) => all.filter((x) => x.s === s).length;
+  const coreBad = [stCore.db, stCore.web, stCore.cdn].some((p) => p && !p.ok);
+  if (stOf("all").s === "down") return { e: "🔴", color: 0xef4444, th: "ตัวโหลดใช้งานไม่ได้ชั่วคราว", en: "Major outage · loader down" };
+  if (n("down")) return { e: "🔴", color: 0xef4444, th: `มีสคริปต์ใช้งานไม่ได้ ${n("down")} เกม`, en: "Partial outage" };
+  if (n("maint") || n("partial") || coreBad) return { e: "🟡", color: 0xf59e0b, th: "บางระบบกำลังปรับปรุง", en: "Degraded performance" };
+  return { e: "🟢", color: 0x22c55e, th: "ทุกสคริปต์ใช้งานได้ปกติ", en: "All systems operational" };
+}
+
+function stTag(s) {
+  const S = ST_STATES[s];
+  return `${S.e} \`${S.tag.padEnd(ST_TAG_W, " ")}\``;
+}
+
+async function statusMessage() {
+  await loadStatus().catch(() => {});
+  const log = await quickUpdLog();
+  const ver = {};
+  for (const u of log) if (u && u.g && u.v) ver[u.g] = { v: u.v, t: u.t };
+  const head = stHead();
+  const games = ST_GAMES.map((g) => ({ g, st: stOf(g.id) }));
+  const usable = games.filter((x) => x.st.s !== "down" && x.st.s !== "maint").length;
+  const pct = Math.round((usable / games.length) * 100);
+  const bar = games.map((x) => ST_STATES[x.st.s].sq).join("");
+  const now = Math.floor(Date.now() / 1000);
+
+  const tagOf = (p) => (p == null ? `⚪ \`${"N/A".padEnd(ST_TAG_W, " ")}\`` : stTag(p.ok ? "ok" : "down"));
+  const ms = (p) => (p && p.ok && p.ms != null ? ` · \`${p.ms}ms\`` : "");
+  const sub = (st) => `-# ┗ ${ST_STATES[st.s].th}${st.n ? ` · ${st.n}` : ""}${st.t ? ` · <t:${Math.floor(st.t / 1000)}:R>` : ""}`;
+  const loader = stOf("all");
+  const core = [
+    `${stTag("ok")} 🔑 **ระบบคีย์ / API** · \`ออนไลน์ ${fmtHours((Date.now() - BOOTED_AT) / 3600000)}\``,
+    `${tagOf(stCore.db)} 🗄️ **ฐานข้อมูล**${ms(stCore.db)}`,
+    CDN_URL ? `${tagOf(stCore.cdn)} 🚀 **CDN ส่งสคริปต์**${ms(stCore.cdn)}` : null,
+    `${tagOf(stCore.web)} 🛒 **เว็บร้าน**${ms(stCore.web)}`,
+    `${stTag(loader.s)} ${ST_LOADER.e} **ตัวโหลด (Loader)**${ver.all ? ` · \`${ver.all.v}\`` : ""}`,
+    loader.s !== "ok" || loader.n ? sub(loader) : null,
+  ].filter(Boolean);
+  const gameLines = games.map(({ g, st }) => {
+    let l = `${stTag(st.s)} ${g.e} **${g.n}**${ver[g.id] ? ` · \`${ver[g.id].v}\`` : ""}`;
+    if (st.s !== "ok" || st.n) l += `\n${sub(st)}`;
+    return l;
+  });
+  const last = log.length ? log[log.length - 1] : null;
+  const lastGame = last ? updGame(last.g) : null;
+  return {
+    flags: 1 << 15,
+    components: [
+      {
+        type: 17,
+        accent_color: head.color,
+        components: [
+          {
+            type: 9,
+            components: [
+              text("-# 📡 LIVE STATUS · สถานะสคริปต์แบบเรียลไทม์"),
+              text("# ZERO HUB STATUS"),
+              text(`## ${head.e} ${head.th}\n-# ${head.en} · พร้อมใช้ ${usable}/${games.length} เกม (${pct}%)`),
+            ],
+            accessory: { type: 11, media: { url: `${ASSET_BASE}/panel-logo.png?v=2` } },
+          },
+          { type: 12, items: [{ media: { url: `${ASSET_BASE}/panel-banner.gif?v=4` }, description: "Zero Hub Status" }] },
+          text(bar),
+          line(true),
+          text(`### 🛰️ ระบบหลัก · Core Services\n${core.join("\n")}`),
+          line(),
+          text(`### 🎮 สคริปต์เกม · Game Scripts\n${gameLines.join("\n")}`),
+          line(),
+          text(
+            (last && lastGame ? `🆕 **อัปเดตล่าสุด** ${lastGame.e} ${lastGame.n}${last.v ? ` \`${last.v}\`` : ""} · <t:${Math.floor((last.t || Date.now()) / 1000)}:R>\n` : "") +
+              `-# ${Object.values(ST_STATES)
+                .map((s) => `${s.e} ${s.b}`)
+                .join(" · ")}\n-# 🔄 เช็กระบบอัตโนมัติทุก 5 นาที · เช็กล่าสุด <t:${now}:R>`
+          ),
+          row(btn("รับสคริปต์", "📜", 3, "zh:script"), btn("รีเฟรช", "🔄", 2, "zh:st:ref"), btn("เว็บไซต์", "🌐", 5, SHOP_URL), btn("จัดการ", "⚙️", 2, "zh:st:menu")),
+        ],
+      },
+    ],
+  };
+}
+
+async function getStPosts() {
+  const [meta] = await db("shop_meta?select=v&k=eq.statusposts");
+  try {
+    const list = JSON.parse(meta ? meta.v : "[]");
+    return Array.isArray(list) ? list.filter((x) => x && /^\d+$/.test(x.c) && /^\d+$/.test(x.m)) : [];
+  } catch {
+    return [];
+  }
+}
+async function saveStPosts(list) {
+  await db("shop_meta", { method: "POST", body: { k: "statusposts", v: JSON.stringify(list.slice(-10)) }, prefer: "resolution=merge-duplicates" });
+}
+
+let stBusy = null;
+let stAgain = false;
+async function refreshStatusPosts() {
+  if (!DISCORD_BOT_TOKEN || !SUPABASE_URL) return;
+  if (stBusy) {
+    stAgain = true;
+    return stBusy;
+  }
+  stBusy = (async () => {
+    do {
+      stAgain = false;
+      const list = await getStPosts();
+      if (!list.length) return;
+      if (Date.now() - stCore.at > 60 * 1000) await probeCore();
+      const msg = await statusMessage();
+      const head = stHead();
+      const keep = [];
+      let changed = false;
+      for (const p of list) {
+        try {
+          await discordApi(`/channels/${p.c}/messages/${p.m}`, "PATCH", { components: msg.components });
+        } catch (err) {
+          if (/discord 404/.test(err.message)) {
+            changed = true;
+            continue;
+          }
+          console.error("status post refresh failed:", p.m, err.message.slice(0, 200));
+        }
+        if (p.b && p.e !== head.e) {
+          try {
+            await discordApi(`/channels/${p.c}`, "PATCH", { name: `${head.e}・${p.b}` });
+            p.e = head.e;
+            changed = true;
+          } catch (err) {
+            console.error("status channel rename:", err.message.slice(0, 160));
+          }
+        }
+        keep.push(p);
+      }
+      if (changed) await saveStPosts(keep);
+    } while (stAgain);
+  })().finally(() => (stBusy = null));
+  return stBusy;
+}
+
+const PERM = { VIEW: 1n << 10n, SEND: 1n << 11n, REACT: 1n << 6n, EMBED: 1n << 14n, ATTACH: 1n << 15n, HISTORY: 1n << 16n, THREAD_PUB: 1n << 35n, THREAD_PRIV: 1n << 36n, THREAD_SEND: 1n << 38n };
+async function setupStatusChannel(guild, o) {
+  await loadStatus().catch(() => {});
+  await probeCore().catch(() => {});
+  const msg = await statusMessage();
+  const head = stHead();
+  const base = String(o.name || ST_BASE_NAME).trim().slice(0, 80) || ST_BASE_NAME;
+  let ch = o.channel || null;
+  let warn = "";
+  if (!ch) {
+    const body = { name: `${head.e}・${base}`, type: 0, topic: "📡 สถานะสคริปต์ Zero Hub แบบเรียลไทม์ · อัปเดตอัตโนมัติทุก 5 นาที" };
+    if (o.category) body.parent_id = String(o.category);
+    const over = [
+      { id: String(guild), type: 0, allow: String(PERM.VIEW | PERM.HISTORY), deny: String(PERM.SEND | PERM.REACT | PERM.THREAD_PUB | PERM.THREAD_PRIV | PERM.THREAD_SEND) },
+      { id: DISCORD_APP_ID, type: 1, allow: String(PERM.VIEW | PERM.SEND | PERM.EMBED | PERM.ATTACH | PERM.HISTORY) },
+    ];
+    let created;
+    try {
+      created = await discordApi(`/guilds/${guild}/channels`, "POST", { ...body, permission_overwrites: over });
+    } catch (err) {
+      if (!/discord 403/.test(err.message)) throw err;
+      created = await discordApi(`/guilds/${guild}/channels`, "POST", body);
+      warn = "\n⚠️ บอทล็อกห้องไม่ให้คนพิมพ์ไม่ได้ (ไม่มีสิทธิ์จัดการยศ) ปิดสิทธิ์ส่งข้อความของ @everyone ในห้องนี้เองนะ";
+    }
+    ch = created.id;
+  }
+  const posted = await discordApi(`/channels/${ch}/messages`, "POST", msg);
+  const list = (await getStPosts()).filter((x) => x.m !== String(posted.id));
+  list.push({ c: String(ch), m: String(posted.id), g: String(guild), b: o.channel ? "" : base, e: head.e });
+  await saveStPosts(list);
+  return { channel: String(ch), message: String(posted.id), warn };
+}
+
+function stGameOf(id) {
+  return id === "all" ? ST_LOADER : ST_GAMES.find((g) => g.id === id);
+}
+function stPanel(components) {
+  return { flags: 64 | (1 << 15), components: [{ type: 17, accent_color: PANEL_COLOR, components }] };
+}
+function stMenu(note) {
+  const opt = (g) => {
+    const st = stOf(g.id);
+    return { label: g.n.slice(0, 100), value: g.id, emoji: { name: g.e }, description: `${ST_STATES[st.s].e} ${ST_STATES[st.s].th}${st.n ? ` · ${st.n}` : ""}`.slice(0, 100) };
+  };
+  return stPanel([
+    text(`### ⚙️ จัดการสถานะสคริปต์${note ? `\n${note}` : ""}\n-# เลือกเกมด้านล่าง แล้วกดสถานะที่ต้องการ การ์ดในห้องสถานะจะเปลี่ยนทันที`),
+    row({ type: 3, custom_id: "zh:st:pick", placeholder: "🎮 เลือกเกมที่จะเปลี่ยนสถานะ", options: [ST_LOADER, ...ST_GAMES].map(opt) }),
+    row(btn("ทุกเกมใช้งานได้ปกติ", "🟢", 3, "zh:st:allok"), btn("รีเฟรชการ์ดทั้งหมด", "🔄", 2, "zh:st:ref2")),
+  ]);
+}
+function stGamePanel(id, note) {
+  const g = stGameOf(id);
+  const st = stOf(id);
+  const S = ST_STATES[st.s];
+  return stPanel([
+    text(`### ${g.e} ${g.n}\nสถานะตอนนี้: ${S.e} **${S.th}**${st.n ? `\n📝 ${st.n}` : ""}${st.t ? `\n-# เปลี่ยนล่าสุด <t:${Math.floor(st.t / 1000)}:R>` : ""}${note ? `\n${note}` : ""}`),
+    row(...Object.entries(ST_STATES).map(([k, s]) => btn(s.b, s.e, k === st.s ? 1 : 2, `zh:st:s:${id}:${k}`))),
+    row(btn("ใส่ / แก้หมายเหตุ", "📝", 2, `zh:st:note:${id}`), btn("ล้างหมายเหตุ", "🧹", 2, `zh:st:clr:${id}`), btn("กลับ", "↩️", 2, "zh:st:back")),
+  ]);
+}
+
+let stRefAt = 0;
+async function handleStatusButton(res, body, id) {
+  const parts = id.split(":");
+  const act = parts[2];
+  if (act === "ref") {
+    if (Date.now() - stRefAt > 20 * 1000) {
+      stRefAt = Date.now();
+      await Promise.race([probeCore(), new Promise((r) => setTimeout(r, 1800))]).catch(() => {});
+    }
+    const msg = await statusMessage();
+    return send(res, 200, { type: 7, data: { components: msg.components } });
+  }
+  if (!discordIsAdmin(body.member)) return send(res, 200, { type: 4, data: { flags: 64, content: "ปุ่มนี้สำหรับแอดมินเท่านั้น 🔒" } });
+  await loadStatus().catch(() => {});
+  if (act === "menu") return send(res, 200, { type: 4, data: stMenu() });
+  if (act === "back") return send(res, 200, { type: 7, data: stMenu() });
+  if (act === "pick") {
+    const g = ((body.data && body.data.values) || [])[0];
+    if (!stGameOf(g)) return send(res, 200, { type: 7, data: stMenu("⚠️ ไม่รู้จักเกมนี้") });
+    return send(res, 200, { type: 7, data: stGamePanel(g) });
+  }
+  if (act === "s") {
+    const [g, s] = [parts[3], parts[4]];
+    if (!stGameOf(g) || !ST_STATES[s]) return send(res, 200, { type: 7, data: stMenu("⚠️ ข้อมูลปุ่มไม่ถูกต้อง") });
+    await setGameStatus(g, s);
+    return send(res, 200, { type: 7, data: stGamePanel(g, "✅ บันทึกแล้ว · การ์ดสถานะกำลังอัปเดต") });
+  }
+  if (act === "clr") {
+    const g = parts[3];
+    if (!stGameOf(g)) return send(res, 200, { type: 7, data: stMenu() });
+    await setGameStatus(g, stOf(g).s, "");
+    return send(res, 200, { type: 7, data: stGamePanel(g, "🧹 ล้างหมายเหตุแล้ว") });
+  }
+  if (act === "note") {
+    const g = parts[3];
+    if (!stGameOf(g)) return send(res, 200, { type: 7, data: stMenu() });
+    const st = stOf(g);
+    const input = { type: 4, custom_id: "n", label: "หมายเหตุ (แสดงใต้ชื่อเกมบนการ์ด)", style: 2, max_length: 160, required: false, placeholder: "เช่น เกมอัปเดต กำลังแก้ไข คาดว่าเสร็จคืนนี้" };
+    if (st.n) input.value = st.n;
+    return send(res, 200, { type: 9, data: { custom_id: `zh:stm:${g}`, title: `หมายเหตุ · ${stGameOf(g).n}`.slice(0, 45), components: [row(input)] } });
+  }
+  if (act === "allok") {
+    for (const g of ST_GAMES) {
+      const prev = stOf(g.id);
+      stState.games[g.id] = { s: "ok", n: "", t: prev.s === "ok" && prev.t ? prev.t : Date.now() };
+    }
+    await setGameStatus("all", "ok", "");
+    return send(res, 200, { type: 7, data: stMenu("✅ ตั้งทุกเกมเป็น **ใช้งานได้ปกติ** แล้ว") });
+  }
+  if (act === "ref2") {
+    send(res, 200, { type: 7, data: stMenu("🔄 รีเฟรชการ์ดทุกห้องแล้ว") });
+    stCore.at = 0;
+    return refreshStatusPosts().catch((err) => console.error("status refresh:", err.message));
+  }
+  send(res, 200, { type: 4, data: { flags: 64, content: "ไม่รู้จักปุ่มนี้" } });
+}
+
+async function handleStatusModal(res, body, g) {
+  if (!discordIsAdmin(body.member)) return send(res, 200, { type: 4, data: { flags: 64, content: "สำหรับแอดมินเท่านั้น 🔒" } });
+  if (!stGameOf(g)) return send(res, 200, { type: 4, data: { flags: 64, content: "ไม่รู้จักเกมนี้" } });
+  await loadStatus().catch(() => {});
+  let note = "";
+  for (const r of (body.data && body.data.components) || []) for (const c of r.components || (r.component ? [r.component] : [])) if (c.custom_id === "n") note = c.value || "";
+  await setGameStatus(g, stOf(g).s, note);
+  send(res, 200, { type: 7, data: stGamePanel(g, "📝 บันทึกหมายเหตุแล้ว") });
+}
+
+async function handleStatusCommand(res, body) {
+  if (!discordIsAdmin(body.member)) return send(res, 200, { type: 4, data: { flags: 64, content: "คำสั่งนี้สำหรับแอดมินเท่านั้น" } });
+  const sub = ((body.data && body.data.options) || [])[0] || { name: "panel" };
+  const o = optionsOf(sub);
+  await loadStatus().catch(() => {});
+  if (sub.name === "panel") return send(res, 200, { type: 4, data: stMenu() });
+  if (sub.name === "set") {
+    if (!stGameOf(o.game) || !ST_STATES[o.state]) return send(res, 200, { type: 4, data: { flags: 64, content: "เลือกเกมหรือสถานะไม่ถูกต้อง" } });
+    await setGameStatus(o.game, o.state, o.note);
+    return send(res, 200, { type: 4, data: stGamePanel(o.game, "✅ บันทึกแล้ว · การ์ดสถานะกำลังอัปเดต") });
+  }
+  if (sub.name === "post") {
+    if (!body.guild_id) return send(res, 200, { type: 4, data: { flags: 64, content: "ใช้ในเซิร์ฟเวอร์เท่านั้น" } });
+    return deferred(
+      res,
+      body,
+      async () => {
+        try {
+          const r = await setupStatusChannel(body.guild_id, { name: o.name, category: o.category, channel: o.here ? body.channel_id : null });
+          return { content: `📡 ${o.here ? "โพสต์การ์ดสถานะในห้องนี้" : `สร้างห้อง <#${r.channel}>`} แล้ว ✅\n-# การ์ดอัปเดตเองทุก 5 นาที · เปลี่ยนสถานะได้ที่ปุ่ม ⚙️ จัดการ หรือ /status set${r.warn}` };
+        } catch (err) {
+          if (/discord 403/.test(err.message)) return { content: "สร้างห้อง / โพสต์ไม่สำเร็จ ❌ ให้บอทมีสิทธิ์ **จัดการช่อง** + **ส่งข้อความ** ก่อน แล้วลองใหม่ (หรือใช้ here:True เพื่อโพสต์ในห้องนี้)" };
+          throw err;
+        }
+      },
+      "status-post"
+    );
+  }
+  send(res, 200, { type: 4, data: { flags: 64, content: "ไม่รู้จักคำสั่งย่อยนี้" } });
+}
+
 const BOOTED_AT = Date.now();
 let presenceIdx = 0;
 async function presenceData() {
@@ -3601,7 +3994,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "thepran-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
@@ -3652,4 +4045,6 @@ http
     setInterval(() => dailySummaryTick().catch((err) => console.error("daily summary:", err.message)), 5 * 60 * 1000).unref();
     setInterval(() => refreshPanels().catch((err) => console.error("panel refresh:", err.message)), 2 * 60 * 1000).unref();
     setInterval(() => refreshWebPosts().catch((err) => console.error("webpost refresh:", err.message)), 5 * 60 * 1000).unref();
+    setTimeout(() => refreshStatusPosts().catch((err) => console.error("status refresh:", err.message)), 30 * 1000).unref();
+    setInterval(() => refreshStatusPosts().catch((err) => console.error("status refresh:", err.message)), 5 * 60 * 1000).unref();
   });

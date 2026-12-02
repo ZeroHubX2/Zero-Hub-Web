@@ -226,6 +226,47 @@ const commands = [
     default_member_permissions: ADMIN,
     dm_permission: false,
   },
+  {
+    name: "status",
+    description: "ห้องสถานะสคริปต์แบบเรียลไทม์ (แอดมิน)",
+    default_member_permissions: ADMIN,
+    dm_permission: false,
+    options: [
+      {
+        type: 1,
+        name: "post",
+        description: "สร้างห้องสถานะ + โพสต์การ์ด (อัปเดตเองทุก 5 นาที)",
+        options: [
+          { type: STRING, name: "name", description: "ชื่อห้อง (ค่าเริ่มต้น: สถานะสคริปต์) บอทจะใส่ 🟢/🟡/🔴 นำหน้าให้เอง", max_length: 80 },
+          { type: CHANNEL, name: "category", description: "หมวดที่จะสร้างห้อง", channel_types: [4] },
+          { type: BOOLEAN, name: "here", description: "โพสต์การ์ดในห้องนี้แทนการสร้างห้องใหม่" },
+        ],
+      },
+      {
+        type: 1,
+        name: "set",
+        description: "เปลี่ยนสถานะของเกม",
+        options: [
+          { type: STRING, name: "game", description: "เกม", required: true, choices: GAMES },
+          {
+            type: STRING,
+            name: "state",
+            description: "สถานะ",
+            required: true,
+            choices: [
+              { name: "🟢 ใช้งานได้ปกติ", value: "ok" },
+              { name: "🟡 ใช้ได้บางส่วน", value: "partial" },
+              { name: "🛠️ กำลังแก้ไข / ปิดปรับปรุง", value: "maint" },
+              { name: "🔴 ใช้งานไม่ได้ชั่วคราว", value: "down" },
+              { name: "🧪 กำลังทดสอบ", value: "test" },
+            ],
+          },
+          { type: STRING, name: "note", description: "หมายเหตุใต้ชื่อเกม (เว้นว่าง = คงเดิม)", max_length: 160 },
+        ],
+      },
+      { type: 1, name: "panel", description: "เปิดเมนูจัดการสถานะ (เห็นแค่คุณ)" },
+    ],
+  },
 ];
 
 fetch(`https://discord.com/api/v10/applications/${APP_ID}/guilds/${GUILD_ID}/commands`, {
