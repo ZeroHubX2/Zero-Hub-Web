@@ -1979,7 +1979,7 @@ async function handleAdmin(req, res, cors, path, url) {
     const b = await readJson(req);
     if (!/^\d+$/.test(String(b.guild || ""))) return send(res, 400, { ok: false, error: "guild?" }, cors);
     try {
-      return send(res, 200, { ok: true, ...(await setupStatusChannel(String(b.guild), { name: b.name, category: b.category, channel: b.channel })) }, cors);
+      return send(res, 200, { ok: true, ...(await setupStatusChannel(String(b.guild), { name: b.name, category: b.category, channel: b.channel, after: b.after, sync: b.sync })) }, cors);
     } catch (err) {
       return send(res, 200, { ok: false, error: String(err.message).slice(0, 300) }, cors);
     }
@@ -3747,15 +3747,36 @@ async function setupStatusChannel(guild, o) {
       { id: String(guild), type: 0, allow: String(PERM.VIEW | PERM.HISTORY), deny: String(PERM.SEND | PERM.REACT | PERM.THREAD_PUB | PERM.THREAD_PRIV | PERM.THREAD_SEND) },
       { id: DISCORD_APP_ID, type: 1, allow: String(PERM.VIEW | PERM.SEND | PERM.EMBED | PERM.ATTACH | PERM.HISTORY) },
     ];
+    // With a category the channel copies the category's permissions exactly (= synced), like the other channels there.
+    if (o.category && o.sync !== false) {
+      const cat = await discordApi(`/channels/${o.category}`, "GET").catch(() => null);
+      if (cat && Array.isArray(cat.permission_overwrites)) over.splice(0, over.length, ...cat.permission_overwrites.map((p) => ({ id: p.id, type: p.type, allow: p.allow, deny: p.deny })));
+    }
     let created;
     try {
       created = await discordApi(`/guilds/${guild}/channels`, "POST", { ...body, permission_overwrites: over });
     } catch (err) {
       if (!/discord 403/.test(err.message)) throw err;
       created = await discordApi(`/guilds/${guild}/channels`, "POST", body);
-      warn = "\n⚠️ บอทล็อกห้องไม่ให้คนพิมพ์ไม่ได้ (ไม่มีสิทธิ์จัดการยศ) ปิดสิทธิ์ส่งข้อความของ @everyone ในห้องนี้เองนะ";
+      warn = "\n⚠️ บอทตั้งสิทธิ์ห้องไม่ได้ (ไม่มีสิทธิ์จัดการยศ) เช็กสิทธิ์ห้องนี้เองนะ";
     }
     ch = created.id;
+    // Move it right below another channel of the same category (e.g. the update channel).
+    if (o.after && body.parent_id) {
+      try {
+        const all = await discordApi(`/guilds/${guild}/channels`, "GET");
+        const sibs = all.filter((c) => c.parent_id === body.parent_id && c.id !== ch && c.type !== 2 && c.type !== 13).sort((a, b) => a.position - b.position);
+        const idx = sibs.findIndex((c) => c.id === String(o.after));
+        if (idx >= 0) {
+          sibs.splice(idx + 1, 0, { id: ch });
+          const start = Math.min(...all.filter((c) => c.parent_id === body.parent_id && c.type !== 2 && c.type !== 13).map((c) => c.position));
+          await discordApi(`/guilds/${guild}/channels`, "PATCH", sibs.map((c, i) => ({ id: c.id, position: start + i })));
+        }
+      } catch (err) {
+        warn += "\n⚠️ ย้ายตำแหน่งห้องไม่สำเร็จ ลากห้องเองได้เลย";
+        console.error("status channel move:", err.message.slice(0, 200));
+      }
+    }
   }
   const posted = await discordApi(`/channels/${ch}/messages`, "POST", msg);
   const list = (await getStPosts()).filter((x) => x.m !== String(posted.id));
@@ -3881,7 +3902,7 @@ async function handleStatusCommand(res, body) {
       body,
       async () => {
         try {
-          const r = await setupStatusChannel(body.guild_id, { name: o.name, category: o.category, channel: o.here ? body.channel_id : null });
+          const r = await setupStatusChannel(body.guild_id, { name: o.name, category: o.category, after: o.after, channel: o.here ? body.channel_id : null });
           return { content: `📡 ${o.here ? "โพสต์การ์ดสถานะในห้องนี้" : `สร้างห้อง <#${r.channel}>`} แล้ว ✅\n-# การ์ดอัปเดตเองทุก 5 นาที · เปลี่ยนสถานะได้ที่ปุ่ม ⚙️ จัดการ หรือ /status set${r.warn}` };
         } catch (err) {
           if (/discord 403/.test(err.message)) return { content: "สร้างห้อง / โพสต์ไม่สำเร็จ ❌ ให้บอทมีสิทธิ์ **จัดการช่อง** + **ส่งข้อความ** ก่อน แล้วลองใหม่ (หรือใช้ here:True เพื่อโพสต์ในห้องนี้)" };
@@ -3988,7 +4009,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-4" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-5" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
