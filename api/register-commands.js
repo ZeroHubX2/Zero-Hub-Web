@@ -259,6 +259,7 @@ const commands = [
               { name: "🛠️ กำลังแก้ไข / ปิดปรับปรุง", value: "maint" },
               { name: "🔴 ใช้งานไม่ได้ชั่วคราว", value: "down" },
               { name: "🧪 กำลังทดสอบ", value: "test" },
+              { name: "⏳ ยังไม่ได้อัปเดต (รอสคริปต์อัปเดตตามเกม)", value: "outdated" },
             ],
           },
           { type: STRING, name: "note", description: "หมายเหตุใต้ชื่อเกม (เว้นว่าง = คงเดิม)", max_length: 160 },

@@ -3544,6 +3544,7 @@ const ST_STATES = {
   maint: { e: "🛠️", tag: "FIXING", th: "กำลังแก้ไข / ปิดปรับปรุง", b: "กำลังแก้", sq: "🟧" },
   down: { e: "🔴", tag: "DOWN", th: "ใช้งานไม่ได้ชั่วคราว", b: "ใช้ไม่ได้", sq: "🟥" },
   test: { e: "🧪", tag: "BETA", th: "กำลังทดสอบ", b: "ทดสอบ", sq: "🟦" },
+  outdated: { e: "⏳", tag: "OUTDATED", th: "ยังไม่ได้อัปเดต (เกมอัปเดต รอสคริปต์อัปเดตตาม)", b: "ยังไม่อัปเดต", sq: "🟪" },
 };
 const ST_GAMES = UPDATE_GAMES.filter((g) => g.id !== "all");
 const ST_LOADER = { id: "all", e: "🌐", n: "ตัวโหลด Zero Hub (ทุกเกม)" };
@@ -3606,7 +3607,8 @@ function stHead() {
   const all = ST_GAMES.map((g) => stOf(g.id));
   const n = (s) => all.filter((x) => x.s === s).length;
   if (n("down")) return { e: "🔴", color: 0xef4444, th: `มีสคริปต์ใช้งานไม่ได้ ${n("down")} เกม`, en: "Partial outage" };
-  if (n("maint") || n("partial")) return { e: "🟡", color: 0xf59e0b, th: "บางสคริปต์กำลังปรับปรุง", en: "Degraded performance" };
+  if (n("outdated") && !n("maint") && !n("partial")) return { e: "🟡", color: 0xf59e0b, th: `มีสคริปต์ยังไม่ได้อัปเดต ${n("outdated")} เกม`, en: "Waiting for script update" };
+  if (n("maint") || n("partial") || n("outdated")) return { e: "🟡", color: 0xf59e0b, th: "บางสคริปต์กำลังปรับปรุง", en: "Degraded performance" };
   return { e: "🟢", color: 0x22c55e, th: "ทุกสคริปต์ใช้งานได้ปกติ", en: "All systems operational" };
 }
 
@@ -3622,7 +3624,7 @@ async function statusMessage() {
   for (const u of log) if (u && u.g && u.v) ver[u.g] = { v: u.v, t: u.t };
   const head = stHead();
   const games = ST_GAMES.map((g) => ({ g, st: stOf(g.id) }));
-  const usable = games.filter((x) => x.st.s !== "down" && x.st.s !== "maint").length;
+  const usable = games.filter((x) => !["down", "maint", "outdated"].includes(x.st.s)).length;
   const pct = Math.round((usable / games.length) * 100);
   const bar = games.map((x) => ST_STATES[x.st.s].sq).join("");
   const now = Math.floor(Date.now() / 1000);
@@ -3785,7 +3787,7 @@ function stGamePanel(id, note) {
   const S = ST_STATES[st.s];
   return stPanel([
     text(`### ${g.e} ${g.n}\nสถานะตอนนี้: ${S.e} **${S.th}**${st.n ? `\n📝 ${st.n}` : ""}${st.t ? `\n-# เปลี่ยนล่าสุด <t:${Math.floor(st.t / 1000)}:R>` : ""}${note ? `\n${note}` : ""}`),
-    row(...Object.entries(ST_STATES).map(([k, s]) => btn(s.b, s.e, k === st.s ? 1 : 2, `zh:st:s:${id}:${k}`))),
+    ...[0, 3].map((i) => row(...Object.entries(ST_STATES).slice(i, i + 3).map(([k, s]) => btn(s.b, s.e, k === st.s ? 1 : 2, `zh:st:s:${id}:${k}`)))),
     row(btn("ใส่ / แก้หมายเหตุ", "📝", 2, `zh:st:note:${id}`), btn("ล้างหมายเหตุ", "🧹", 2, `zh:st:clr:${id}`), btn("กลับ", "↩️", 2, "zh:st:back")),
   ]);
 }
@@ -3977,7 +3979,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-2" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-3" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
