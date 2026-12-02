@@ -3547,7 +3547,8 @@ const ST_STATES = {
 };
 const ST_GAMES = UPDATE_GAMES.filter((g) => g.id !== "all");
 const ST_LOADER = { id: "all", e: "🌐", n: "ตัวโหลด Zero Hub (ทุกเกม)" };
-const ST_BASE_NAME = "สถานะสคริปต์";
+const ST_BASE_NAME = "script-status";
+const ST_OLD_NAMES = ["สถานะสคริปต์"];
 const ST_TAG_W = Math.max(...Object.values(ST_STATES).map((s) => s.tag.length));
 
 let stState = null;
@@ -3602,12 +3603,10 @@ async function probeCore() {
 }
 
 function stHead() {
-  const all = [stOf("all"), ...ST_GAMES.map((g) => stOf(g.id))];
+  const all = ST_GAMES.map((g) => stOf(g.id));
   const n = (s) => all.filter((x) => x.s === s).length;
-  const coreBad = [stCore.db, stCore.web, stCore.cdn].some((p) => p && !p.ok);
-  if (stOf("all").s === "down") return { e: "🔴", color: 0xef4444, th: "ตัวโหลดใช้งานไม่ได้ชั่วคราว", en: "Major outage · loader down" };
   if (n("down")) return { e: "🔴", color: 0xef4444, th: `มีสคริปต์ใช้งานไม่ได้ ${n("down")} เกม`, en: "Partial outage" };
-  if (n("maint") || n("partial") || coreBad) return { e: "🟡", color: 0xf59e0b, th: "บางระบบกำลังปรับปรุง", en: "Degraded performance" };
+  if (n("maint") || n("partial")) return { e: "🟡", color: 0xf59e0b, th: "บางสคริปต์กำลังปรับปรุง", en: "Degraded performance" };
   return { e: "🟢", color: 0x22c55e, th: "ทุกสคริปต์ใช้งานได้ปกติ", en: "All systems operational" };
 }
 
@@ -3628,18 +3627,7 @@ async function statusMessage() {
   const bar = games.map((x) => ST_STATES[x.st.s].sq).join("");
   const now = Math.floor(Date.now() / 1000);
 
-  const tagOf = (p) => (p == null ? `⚪ \`${"N/A".padEnd(ST_TAG_W, " ")}\`` : stTag(p.ok ? "ok" : "down"));
-  const ms = (p) => (p && p.ok && p.ms != null ? ` · \`${p.ms}ms\`` : "");
   const sub = (st) => `-# ┗ ${ST_STATES[st.s].th}${st.n ? ` · ${st.n}` : ""}${st.t ? ` · <t:${Math.floor(st.t / 1000)}:R>` : ""}`;
-  const loader = stOf("all");
-  const core = [
-    `${stTag("ok")} 🔑 **ระบบคีย์ / API** · \`ออนไลน์ ${fmtHours((Date.now() - BOOTED_AT) / 3600000)}\``,
-    `${tagOf(stCore.db)} 🗄️ **ฐานข้อมูล**${ms(stCore.db)}`,
-    CDN_URL ? `${tagOf(stCore.cdn)} 🚀 **CDN ส่งสคริปต์**${ms(stCore.cdn)}` : null,
-    `${tagOf(stCore.web)} 🛒 **เว็บร้าน**${ms(stCore.web)}`,
-    `${stTag(loader.s)} ${ST_LOADER.e} **ตัวโหลด (Loader)**${ver.all ? ` · \`${ver.all.v}\`` : ""}`,
-    loader.s !== "ok" || loader.n ? sub(loader) : null,
-  ].filter(Boolean);
   const gameLines = games.map(({ g, st }) => {
     let l = `${stTag(st.s)} ${g.e} **${g.n}**${ver[g.id] ? ` · \`${ver[g.id].v}\`` : ""}`;
     if (st.s !== "ok" || st.n) l += `\n${sub(st)}`;
@@ -3666,15 +3654,13 @@ async function statusMessage() {
           { type: 12, items: [{ media: { url: `${ASSET_BASE}/panel-banner.gif?v=4` }, description: "Zero Hub Status" }] },
           text(bar),
           line(true),
-          text(`### 🛰️ ระบบหลัก · Core Services\n${core.join("\n")}`),
-          line(),
           text(`### 🎮 สคริปต์เกม · Game Scripts\n${gameLines.join("\n")}`),
           line(),
           text(
             (last && lastGame ? `🆕 **อัปเดตล่าสุด** ${lastGame.e} ${lastGame.n}${last.v ? ` \`${last.v}\`` : ""} · <t:${Math.floor((last.t || Date.now()) / 1000)}:R>\n` : "") +
               `-# ${Object.values(ST_STATES)
                 .map((s) => `${s.e} ${s.b}`)
-                .join(" · ")}\n-# 🔄 เช็กระบบอัตโนมัติทุก 5 นาที · เช็กล่าสุด <t:${now}:R>`
+                .join(" · ")}\n-# 🔄 อัปเดตอัตโนมัติทุก 5 นาที · เช็กล่าสุด <t:${now}:R>`
           ),
           row(btn("รับสคริปต์", "📜", 3, "zh:script"), btn("รีเฟรช", "🔄", 2, "zh:st:ref"), btn("เว็บไซต์", "🌐", 5, SHOP_URL), btn("จัดการ", "⚙️", 2, "zh:st:menu")),
         ],
@@ -3709,7 +3695,6 @@ async function refreshStatusPosts() {
       stAgain = false;
       const list = await getStPosts();
       if (!list.length) return;
-      if (Date.now() - stCore.at > 60 * 1000) await probeCore();
       const msg = await statusMessage();
       const head = stHead();
       const keep = [];
@@ -3723,6 +3708,10 @@ async function refreshStatusPosts() {
             continue;
           }
           console.error("status post refresh failed:", p.m, err.message.slice(0, 200));
+        }
+        if (ST_OLD_NAMES.includes(p.b)) {
+          p.b = ST_BASE_NAME;
+          p.e = "";
         }
         if (p.b && p.e !== head.e) {
           try {
@@ -3744,7 +3733,6 @@ async function refreshStatusPosts() {
 const PERM = { VIEW: 1n << 10n, SEND: 1n << 11n, REACT: 1n << 6n, EMBED: 1n << 14n, ATTACH: 1n << 15n, HISTORY: 1n << 16n, THREAD_PUB: 1n << 35n, THREAD_PRIV: 1n << 36n, THREAD_SEND: 1n << 38n };
 async function setupStatusChannel(guild, o) {
   await loadStatus().catch(() => {});
-  await probeCore().catch(() => {});
   const msg = await statusMessage();
   const head = stHead();
   const base = String(o.name || ST_BASE_NAME).trim().slice(0, 80) || ST_BASE_NAME;
@@ -3787,7 +3775,7 @@ function stMenu(note) {
   };
   return stPanel([
     text(`### ⚙️ จัดการสถานะสคริปต์${note ? `\n${note}` : ""}\n-# เลือกเกมด้านล่าง แล้วกดสถานะที่ต้องการ การ์ดในห้องสถานะจะเปลี่ยนทันที`),
-    row({ type: 3, custom_id: "zh:st:pick", placeholder: "🎮 เลือกเกมที่จะเปลี่ยนสถานะ", options: [ST_LOADER, ...ST_GAMES].map(opt) }),
+    row({ type: 3, custom_id: "zh:st:pick", placeholder: "🎮 เลือกเกมที่จะเปลี่ยนสถานะ", options: ST_GAMES.map(opt) }),
     row(btn("ทุกเกมใช้งานได้ปกติ", "🟢", 3, "zh:st:allok"), btn("รีเฟรชการ์ดทั้งหมด", "🔄", 2, "zh:st:ref2")),
   ]);
 }
@@ -3807,10 +3795,6 @@ async function handleStatusButton(res, body, id) {
   const parts = id.split(":");
   const act = parts[2];
   if (act === "ref") {
-    if (Date.now() - stRefAt > 20 * 1000) {
-      stRefAt = Date.now();
-      await Promise.race([probeCore(), new Promise((r) => setTimeout(r, 1800))]).catch(() => {});
-    }
     const msg = await statusMessage();
     return send(res, 200, { type: 7, data: { components: msg.components } });
   }
@@ -3853,7 +3837,6 @@ async function handleStatusButton(res, body, id) {
   }
   if (act === "ref2") {
     send(res, 200, { type: 7, data: stMenu("🔄 รีเฟรชการ์ดทุกห้องแล้ว") });
-    stCore.at = 0;
     return refreshStatusPosts().catch((err) => console.error("status refresh:", err.message));
   }
   send(res, 200, { type: 4, data: { flags: 64, content: "ไม่รู้จักปุ่มนี้" } });
@@ -3994,7 +3977,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "status-2" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);

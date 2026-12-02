@@ -237,7 +237,7 @@ const commands = [
         name: "post",
         description: "สร้างห้องสถานะ + โพสต์การ์ด (อัปเดตเองทุก 5 นาที)",
         options: [
-          { type: STRING, name: "name", description: "ชื่อห้อง (ค่าเริ่มต้น: สถานะสคริปต์) บอทจะใส่ 🟢/🟡/🔴 นำหน้าให้เอง", max_length: 80 },
+          { type: STRING, name: "name", description: "ชื่อห้อง (ค่าเริ่มต้น: script-status) บอทจะใส่ 🟢/🟡/🔴 นำหน้าให้เอง", max_length: 80 },
           { type: CHANNEL, name: "category", description: "หมวดที่จะสร้างห้อง", channel_types: [4] },
           { type: BOOLEAN, name: "here", description: "โพสต์การ์ดในห้องนี้แทนการสร้างห้องใหม่" },
         ],
