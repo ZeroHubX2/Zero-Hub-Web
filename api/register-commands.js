@@ -332,7 +332,7 @@ const commands = [
 
 // giveaway is still being tested: only the test server (GGโบร๋) gets it for now
 const TEST_GUILD = "1499749727527370912";
-const TEST_ONLY = ["giveaway", "drop", "quiz"];
+const TEST_ONLY = [];
 if (GUILD_ID !== TEST_GUILD) for (let i = commands.length - 1; i >= 0; i--) if (TEST_ONLY.includes(commands[i].name)) commands.splice(i, 1);
 
 fetch(`https://discord.com/api/v10/applications/${APP_ID}/guilds/${GUILD_ID}/commands`, {
