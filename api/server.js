@@ -4027,7 +4027,7 @@ function gaHeader(g, kicker) {
   return top;
 }
 function gaPrizeBlock(g) {
-  return text(`### 🎁 รางวัล ${g.prizes.length} รางวัล\n${g.prizes.map((p, i) => `${gaPrizeLabel(p, i)} · \`คีย์ ${GA_TIER_TH[p.tier] || p.tier}\``).join("\n")}`);
+  return text(`### 🎁 รางวัล ${g.prizes.length} รางวัล\n${g.prizes.map((p, i) => `${gaPrizeLabel(p, i)}${String(p.name || "").includes(GA_TIER_TH[p.tier]) ? "" : ` · \`คีย์ ${GA_TIER_TH[p.tier] || p.tier}\``}`).join("\n")}`);
 }
 function gaRules(g) {
   const r = [];
@@ -4415,6 +4415,12 @@ function dropGrab(res, body, g) {
   } else gaCardDirty.add(g.id);
 }
 
+const GA_PRIZE_FIELDS = [
+  { id: "lifetime", name: "คีย์ถาวร", label: "♾️ คีย์ถาวร · กี่รางวัล (ไม่แจกเว้นว่าง)" },
+  { id: "7d", name: "คีย์ 7 วัน", label: "👑 คีย์ 7 วัน · กี่รางวัล" },
+  { id: "3d", name: "คีย์ 3 วัน", label: "🔥 คีย์ 3 วัน · กี่รางวัล" },
+  { id: "24h", name: "คีย์ 24 ชม.", label: "⚡ คีย์ 24 ชม. · กี่รางวัล" },
+];
 async function handleGaCommand(res, body) {
   if (!discordIsAdmin(body.member)) return send(res, 200, { type: 4, data: { flags: 64, content: "คำสั่งนี้สำหรับแอดมินเท่านั้น" } });
   if (!body.guild_id) return send(res, 200, { type: 4, data: { flags: 64, content: "ใช้ในเซิร์ฟเวอร์เท่านั้น" } });
@@ -4470,17 +4476,9 @@ async function handleGaCommand(res, body) {
     type: 9,
     data: {
       custom_id: `zh:gam:${id}`,
-      title: "🎁 รางวัลของกิจกรรม",
+      title: "🎁 ใส่จำนวนรางวัล (รวมไม่เกิน 20)",
       components: [
-        row({
-          type: 4,
-          custom_id: "prizes",
-          label: "รางวัล บรรทัดละ 1 รางวัล (ชื่อ | แพ็กเกจ)",
-          style: 2,
-          required: true,
-          max_length: 1500,
-          placeholder: kind === "drop" ? "คีย์ 24 ชม. x5\n🥇 คีย์ถาวร | ถาวร\n(คนที่ชิงได้คนแรก ได้รางวัลบรรทัดแรก)" : "🥇 คีย์ถาวร | ถาวร\n🥈 คีย์ 7 วัน | 7d\n🥉 คีย์ 3 วัน | 3d\nคีย์ 24 ชม. x3",
-        }),
+        ...GA_PRIZE_FIELDS.map((t) => row({ type: 4, custom_id: `n_${t.id}`, label: t.label, style: 1, required: false, max_length: 2, placeholder: "0" })),
         row({ type: 4, custom_id: "desc", label: "ข้อความในการ์ด (ไม่ใส่ก็ได้)", style: 2, required: false, max_length: 800, placeholder: kind === "drop" ? "กล่องเปิดเมื่อไหร่ กด ⚡ ชิงเลย ให้ไวที่สุด!" : "กดปุ่ม 🎉 เข้าร่วม แล้วรอลุ้นตอนสุ่มสดได้เลย!" }),
       ],
     },
@@ -4491,13 +4489,26 @@ async function handleGaModal(res, body, id) {
   const d = gaDrafts.get(id);
   if (!d) return send(res, 200, { type: 4, data: { flags: 64, content: "ฟอร์มหมดอายุ พิมพ์คำสั่งใหม่อีกครั้ง" } });
   const v = modalValues(body);
-  const { prizes, bad, over } = gaParsePrizes(v.prizes);
-  if (bad.length || !prizes.length) {
+  // one box per package: how many prizes of it (best package first = prize #1)
+  const prizes = [];
+  const bad = [];
+  for (const t of GA_PRIZE_FIELDS) {
+    const raw = String(v[`n_${t.id}`] || "").trim();
+    if (!raw) continue;
+    const n = /^[0-9]{1,2}$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isFinite(n)) bad.push(`${t.label}: "${raw}"`);
+    else for (let i = 0; i < n; i++) prizes.push({ name: t.name, tier: t.id });
+  }
+  if (bad.length || !prizes.length || prizes.length > 20) {
     return send(res, 200, {
       type: 4,
       data: {
         flags: 64,
-        content: `❌ อ่านแพ็กเกจไม่ออก${bad.length ? `:\n${bad.map((b) => `- ${b}`).join("\n")}` : ""}\nใส่แพ็กเกจท้ายบรรทัด เช่น \`| 24h\` \`| 3d\` \`| 7d\` \`| ถาวร\` แล้วพิมพ์คำสั่งใหม่`.slice(0, 1900),
+        content: bad.length
+          ? `❌ ใส่ได้แค่ตัวเลข:\n${bad.map((b) => `- ${b}`).join("\n")}\nพิมพ์คำสั่งใหม่อีกครั้ง`
+          : prizes.length > 20
+          ? `❌ รวมได้ไม่เกิน 20 รางวัล (ใส่มา ${prizes.length}) พิมพ์คำสั่งใหม่อีกครั้ง`
+          : "❌ ยังไม่ได้ใส่จำนวนรางวัล ใส่ตัวเลขอย่างน้อย 1 ช่อง แล้วพิมพ์คำสั่งใหม่อีกครั้ง",
       },
     });
   }
@@ -4790,7 +4801,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "drop-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "prize-form-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
