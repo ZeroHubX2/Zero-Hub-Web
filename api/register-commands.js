@@ -287,11 +287,31 @@ const commands = [
       { type: INTEGER, name: "demo", description: "🧪 ทดสอบ: เพิ่มผู้เล่นปลอม N คน ให้เห็นแอนิเมชันสุ่ม", min_value: 0, max_value: 50 },
     ],
   },
+  {
+    name: "drop",
+    description: "กล่องคีย์ชิงไว: ใครกด ⚡ ทันก่อนได้รางวัล (แอดมิน)",
+    default_member_permissions: ADMIN,
+    dm_permission: false,
+    options: [
+      { type: STRING, name: "title", description: "หัวข้อกิจกรรม", required: true, max_length: 100 },
+      { type: STRING, name: "start", description: "เปิดกล่องเมื่อไหร่: now หรือ 10m 2h 1d (นับจากตอนนี้)", max_length: 20 },
+      { type: STRING, name: "random", description: "สุ่มเวลาเปิดเพิ่มในช่วงนี้ เช่น 1h = เปิดตอนไหนก็ได้ใน 1 ชม. หลังเวลาเริ่ม", max_length: 20 },
+      { type: STRING, name: "limit", description: "ปิดกล่องถ้ายังไม่หมดภายใน (ค่าเริ่มต้น 30m)", max_length: 20 },
+      { type: CHANNEL, name: "channel", description: "ห้องที่จะโพสต์ (ค่าเริ่มต้น: ห้องนี้)", channel_types: [0, 5] },
+      { type: CHANNEL, name: "ticket", description: "ห้องทิกเก็ตให้ผู้ชนะไปเปิด (จำไว้ใช้ครั้งต่อไป)", channel_types: [0, 5] },
+      { type: CHANNEL, name: "admin_channel", description: "ห้องแอดมินที่รับสรุปผู้ชนะ + คีย์ (จำไว้ · ไม่ใส่ = DM คุณ)", channel_types: [0] },
+      { type: ROLE, name: "role", description: "ยศที่ต้องมีถึงจะชิงได้" },
+      { type: INTEGER, name: "min_age", description: "อายุบัญชี Discord ขั้นต่ำ (วัน) กันบัญชีปลอม", min_value: 0, max_value: 365 },
+      { type: ROLE, name: "ping", description: "ยศที่จะแท็กตอนตั้งกล่อง และตอนกล่องเปิด" },
+      { type: ATTACHMENT, name: "image", description: "รูปปกการ์ด" },
+      { type: INTEGER, name: "demo", description: "🧪 ทดสอบ: ผู้เล่นปลอม N คนกดชิงแข่ง (ไม่ได้คีย์)", min_value: 0, max_value: 50 },
+    ],
+  },
 ];
 
 // giveaway is still being tested: only the test server (GGโบร๋) gets it for now
 const TEST_GUILD = "1499749727527370912";
-const TEST_ONLY = ["giveaway"];
+const TEST_ONLY = ["giveaway", "drop"];
 if (GUILD_ID !== TEST_GUILD) for (let i = commands.length - 1; i >= 0; i--) if (TEST_ONLY.includes(commands[i].name)) commands.splice(i, 1);
 
 fetch(`https://discord.com/api/v10/applications/${APP_ID}/guilds/${GUILD_ID}/commands`, {
