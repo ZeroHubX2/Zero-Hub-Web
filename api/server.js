@@ -4175,10 +4175,10 @@ async function gaSpin(g, i, first) {
 async function gaMakeKeys(g, list) {
   const tiers = await getTiers(true).catch(() => []);
   for (const w of list) {
-    if (w.key) continue;
+    if (w.key || w.fake) continue;
     const tier = tiers.find((t) => t.id === g.prizes[w.p].tier) || { id: g.prizes[w.p].tier, hours: null };
     try {
-      const [k] = await createKeys(tier, 1, { source: "promo", note: `giveaway ${g.id} #${w.p + 1} -> ${w.fake ? "demo" : w.u}`.slice(0, 200), ...(w.fake ? { revoked: true } : {}) });
+      const [k] = await createKeys(tier, 1, { source: "promo", note: `giveaway ${g.id} #${w.p + 1} -> ${w.fake ? "demo" : w.u}`.slice(0, 200) });
       w.key = k.key;
     } catch (err) {
       w.keyErr = String(err.message).slice(0, 120);
@@ -4197,8 +4197,8 @@ function gaAdminMessage(g) {
     const ws = g.winners.filter((w) => !w.gone).sort((a, b) => a.p - b.p);
     const rows = ws.map((w) => {
       const p = g.prizes[w.p];
-      const who = w.fake ? `🧪 ${gaEsc(w.n)} (ผู้เล่นปลอม · คีย์ถูกระงับไว้)` : `<@${w.u}> · ${gaEsc(w.n)}`;
-      const key = w.key ? `\`${w.key}\`` : `⚠️ เจนคีย์ไม่สำเร็จ${w.keyErr ? ` (${w.keyErr})` : ""}`;
+      const who = w.fake ? `🧪 ${gaEsc(w.n)} (ผู้เล่นปลอม)` : `<@${w.u}> · ${gaEsc(w.n)}`;
+      const key = w.fake ? "— (ผู้เล่นปลอม ไม่เจนคีย์)" : w.key ? `\`${w.key}\`` : `⚠️ เจนคีย์ไม่สำเร็จ${w.keyErr ? ` (${w.keyErr})` : ""}`;
       return `${w.sent ? "✅" : "⬜"} **#${w.p + 1}** ${gaPrizeLabel(p, w.p)} · คีย์ ${GA_TIER_TH[p.tier]}\n└ ${who}\n└ 🔑 ${key}`;
     });
     comps.push(text(`### 🔑 ผู้ชนะ ↔ คีย์ (ยังไม่ผูกกับใคร)\n${rows.join("\n") || "ไม่มีผู้ชนะ"}\n-# กด #เลข เพื่อติ๊กว่าส่งคีย์ให้แล้ว · ผู้ชนะเอาคีย์ไปผูกเองด้วย /redeem หรือใส่ในสคริปต์`));
@@ -4406,7 +4406,7 @@ async function handleGaModal(res, body, id) {
       await gaPostAdmin(g);
       await saveGa().catch(() => {});
       return {
-        content: `🎉 เริ่มกิจกรรมแล้ว · ${prizes.length} รางวัล · จบ <t:${Math.floor(g.ends / 1000)}:R>\n-# แผงแอดมิน + คีย์ของผู้ชนะจะอยู่ที่ ${g.adminCh ? `<#${g.adminCh}>` : "DM ของคุณ"}${g.ticket ? "" : "\n⚠️ ยังไม่ได้ตั้งห้องทิกเก็ต (ตัวเลือก ticket) การ์ดผลจะไม่มีปุ่มไปทิกเก็ต"}${d.demo ? `\n🧪 โหมดทดสอบ: เพิ่มผู้เล่นปลอม ${d.demo} คน (คีย์ของผู้เล่นปลอมถูกระงับไว้)` : ""}`,
+        content: `🎉 เริ่มกิจกรรมแล้ว · ${prizes.length} รางวัล · จบ <t:${Math.floor(g.ends / 1000)}:R>\n-# แผงแอดมิน + คีย์ของผู้ชนะจะอยู่ที่ ${g.adminCh ? `<#${g.adminCh}>` : "DM ของคุณ"}${g.ticket ? "" : "\n⚠️ ยังไม่ได้ตั้งห้องทิกเก็ต (ตัวเลือก ticket) การ์ดผลจะไม่มีปุ่มไปทิกเก็ต"}${d.demo ? `\n🧪 โหมดทดสอบ: เพิ่มผู้เล่นปลอม ${d.demo} คน (ผู้เล่นปลอมชนะได้ แต่ไม่เจนคีย์ให้)` : ""}`,
       };
     },
     "giveaway-create"
@@ -4619,7 +4619,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "giveaway-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "giveaway-2" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
