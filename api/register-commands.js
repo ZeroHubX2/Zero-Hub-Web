@@ -307,11 +307,32 @@ const commands = [
       { type: INTEGER, name: "demo", description: "🧪 ทดสอบ: ผู้เล่นปลอม N คนกดชิงแข่ง (ไม่ได้คีย์)", min_value: 0, max_value: 50 },
     ],
   },
+  {
+    name: "quiz",
+    description: "ตอบคำถามชิงคีย์: ตอบถูกไวสุดได้รางวัล (แอดมิน)",
+    default_member_permissions: ADMIN,
+    dm_permission: false,
+    options: [
+      { type: STRING, name: "question", description: "คำถาม", required: true, max_length: 300 },
+      { type: STRING, name: "answer", description: "คำตอบที่ถูก (หลายแบบคั่นด้วย | เช่น ดาบ|sword) · คนอื่นไม่เห็น", required: true, max_length: 300 },
+      { type: STRING, name: "title", description: "หัวข้อการ์ด (ค่าเริ่มต้น: ตอบคำถามชิงคีย์ Zero Hub)", max_length: 100 },
+      { type: STRING, name: "duration", description: "เวลาตอบ เช่น 5m 10m 1h (ค่าเริ่มต้น 10m)", max_length: 20 },
+      { type: STRING, name: "hint", description: "คำใบ้ (โผล่เมื่อผ่านไปครึ่งเวลา)", max_length: 300 },
+      { type: CHANNEL, name: "channel", description: "ห้องที่จะโพสต์ (ค่าเริ่มต้น: ห้องนี้)", channel_types: [0, 5] },
+      { type: CHANNEL, name: "ticket", description: "ห้องทิกเก็ตให้ผู้ชนะไปเปิด (จำไว้ใช้ครั้งต่อไป)", channel_types: [0, 5] },
+      { type: CHANNEL, name: "admin_channel", description: "ห้องแอดมินที่รับสรุปผู้ชนะ + คีย์ (จำไว้ · ไม่ใส่ = DM คุณ)", channel_types: [0] },
+      { type: ROLE, name: "role", description: "ยศที่ต้องมีถึงจะตอบได้" },
+      { type: INTEGER, name: "min_age", description: "อายุบัญชี Discord ขั้นต่ำ (วัน) กันบัญชีปลอม", min_value: 0, max_value: 365 },
+      { type: ROLE, name: "ping", description: "ยศที่จะแท็กตอนเริ่ม" },
+      { type: ATTACHMENT, name: "image", description: "รูปประกอบคำถาม" },
+      { type: INTEGER, name: "demo", description: "🧪 ทดสอบ: ผู้เล่นปลอม N คนตอบถูกแข่ง (ไม่ได้คีย์)", min_value: 0, max_value: 50 },
+    ],
+  },
 ];
 
 // giveaway is still being tested: only the test server (GGโบร๋) gets it for now
 const TEST_GUILD = "1499749727527370912";
-const TEST_ONLY = ["giveaway", "drop"];
+const TEST_ONLY = ["giveaway", "drop", "quiz"];
 if (GUILD_ID !== TEST_GUILD) for (let i = commands.length - 1; i >= 0; i--) if (TEST_ONLY.includes(commands[i].name)) commands.splice(i, 1);
 
 fetch(`https://discord.com/api/v10/applications/${APP_ID}/guilds/${GUILD_ID}/commands`, {

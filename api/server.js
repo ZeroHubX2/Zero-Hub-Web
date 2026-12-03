@@ -2607,7 +2607,7 @@ async function handleInteraction(req, res) {
   if (name === "update") return handleUpdateCommand(res, body);
   if (name === "website") return handleWebsiteCommand(res, body);
   if (name === "status") return handleStatusCommand(res, body);
-  if (name === "giveaway" || name === "drop") return handleGaCommand(res, body);
+  if (name === "giveaway" || name === "drop" || name === "quiz") return handleGaCommand(res, body);
   if (name === "addemoji") {
     if (!discordIsAdmin(body.member)) return send(res, 200, { type: 4, data: { flags: 64, content: "คำสั่งนี้สำหรับแอดมินเท่านั้น" } });
     return deferred(res, body, () => addAppEmoji(optionsOf(body.data), (body.data && body.data.resolved) || {}), "addemoji");
@@ -2919,6 +2919,7 @@ async function handlePanelModal(res, body) {
   if (id && id.startsWith("zh:updm:")) return handleUpdateModal(res, body, id.slice(8));
   if (id && id.startsWith("zh:stm:")) return handleStatusModal(res, body, id.slice(7));
   if (id && id.startsWith("zh:gam:")) return handleGaModal(res, body, id.slice(7));
+  if (id && id.startsWith("zh:gaq:")) return handleQuizAnswer(res, body, id.slice(7));
   const key = modalValue(body);
   const L = langOf(body);
   if (id === "zh:redeem_modal") return deferred(res, body, () => runCommand("redeem", { key }, body.member, body.user, L), "panel-redeem");
@@ -4044,6 +4045,7 @@ function gaFoot(g) {
 
 function gaOpenMessage(g) {
   if (g.kind === "drop") return dropCard(g);
+  if (g.kind === "quiz") return quizCard(g);
   const end = Math.floor(g.ends / 1000);
   return {
     flags: 1 << 15,
@@ -4086,18 +4088,19 @@ function gaDoneMessage(g) {
         type: 17,
         accent_color: 0x22c55e,
         components: [
-          ...gaHeader(g, g.kind === "drop" ? "🏁 KEY DROP จบแล้ว · ประกาศผล" : "🏁 GIVEAWAY จบแล้ว · ประกาศผล"),
+          ...gaHeader(g, g.kind === "quiz" ? "🏁 QUIZ จบแล้ว · เฉลย + ประกาศผล" : g.kind === "drop" ? "🏁 KEY DROP จบแล้ว · ประกาศผล" : "🏁 GIVEAWAY จบแล้ว · ประกาศผล"),
           ...gaImage(g),
           line(true),
+          ...(g.kind === "quiz" ? [text(`❓ ${g.q}\n## ✅ เฉลย: ${g.answers[0]}${g.answers.length > 1 ? `\n-# นับว่าถูกด้วย: ${g.answers.slice(1).join(" · ")}` : ""}`), line()] : []),
           text(`### 🏆 ผู้ชนะ\n${lines.join("\n")}`),
           line(),
           text(
             real
               ? `📩 **ผู้ชนะทุกคน เปิดทิกเก็ตเพื่อรับรางวัลได้เลย**${g.ticket ? ` ที่ <#${g.ticket}>` : ""}\n-# แอดมินจะส่งคีย์ให้ในทิกเก็ต · ยินดีด้วยทุกคน 🎊`
-              : g.kind === "drop" ? "😢 ไม่มีใครชิงทันเวลา กล่องปิดแล้ว" : "😢 ไม่มีผู้เข้าร่วม กิจกรรมนี้จึงไม่มีผู้ชนะ"
+              : g.kind === "quiz" ? "😢 ไม่มีใครตอบถูก รอบนี้ยากไปหน่อย!" : g.kind === "drop" ? "😢 ไม่มีใครชิงทันเวลา กล่องปิดแล้ว" : "😢 ไม่มีผู้เข้าร่วม กิจกรรมนี้จึงไม่มีผู้ชนะ"
           ),
           ...ticket,
-          text(`-# ${g.kind === "drop" ? `⚡ ${g.winners.some((w) => !w.gone) ? `${g.winners.filter((w) => !w.gone).length >= g.prizes.length ? "หมดใน" : "ชิงไปใน"} ${dropTakeText(g)}` : "ไม่มีคนชิง"}` : `👥 ผู้เข้าร่วม ${g.entrants.length.toLocaleString("en-US")} คน`} · จบเมื่อ <t:${Math.floor((g.doneAt || Date.now()) / 1000)}:f> · 🆔 ${g.id}${g.demo ? " · 🧪 ทดสอบ" : ""}`),
+          text(`-# ${g.kind === "quiz" ? `🧠 ตอบถูก ${g.winners.filter((w) => !w.gone).length}/${g.prizes.length} · มีคนตอบ ${g.entrants.length.toLocaleString("en-US")} คน (${g.tries || 0} ครั้ง)` : g.kind === "drop" ? `⚡ ${g.winners.some((w) => !w.gone) ? `${g.winners.filter((w) => !w.gone).length >= g.prizes.length ? "หมดใน" : "ชิงไปใน"} ${dropTakeText(g)}` : "ไม่มีคนชิง"}` : `👥 ผู้เข้าร่วม ${g.entrants.length.toLocaleString("en-US")} คน`} · จบเมื่อ <t:${Math.floor((g.doneAt || Date.now()) / 1000)}:f> · 🆔 ${g.id}${g.demo ? " · 🧪 ทดสอบ" : ""}`),
         ],
       },
     ],
@@ -4191,7 +4194,7 @@ async function gaMakeKeys(g, list) {
 function gaAdminMessage(g) {
   const st = g.status === "wait" ? `⏳ รอเปิดกล่อง <t:${Math.floor(g.start / 1000)}:R> (<t:${Math.floor(g.start / 1000)}:T>)` : g.status === "live" ? `⚡ เปิดอยู่ · ได้แล้ว ${g.winners.filter((w) => !w.gone).length}/${g.prizes.length} · ปิด <t:${Math.floor(g.ends / 1000)}:R>` : g.status === "open" ? `🟢 เปิดอยู่ · จบ <t:${Math.floor(g.ends / 1000)}:R>` : g.status === "drawing" ? "🎰 กำลังสุ่ม…" : g.status === "cancelled" ? "❌ ยกเลิกแล้ว" : "🏁 จบแล้ว";
   const comps = [
-    text(`-# 🎛️ แผงแอดมิน · เห็นเฉพาะห้องนี้\n## ${g.kind === "drop" ? "⚡" : "🎉"} ${g.title}\n${st}${g.kind === "drop" ? "" : ` · 👥 ${g.entrants.length} คน`} · 🆔 \`${g.id}\`\n-# [ไปที่การ์ดกิจกรรม](https://discord.com/channels/${g.guild}/${g.ch}/${g.msg})`),
+    text(`-# 🎛️ แผงแอดมิน · เห็นเฉพาะห้องนี้\n## ${g.kind === "drop" ? "⚡" : g.kind === "quiz" ? "🧠" : "🎉"} ${g.title}\n${st}${g.kind === "drop" ? "" : g.kind === "quiz" ? ` · ✍️ ตอบแล้ว ${g.entrants.length} คน · ✅ ${g.winners.filter((w) => !w.gone).length}/${g.prizes.length}` : ` · 👥 ${g.entrants.length} คน`} · 🆔 \`${g.id}\`\n-# [ไปที่การ์ดกิจกรรม](https://discord.com/channels/${g.guild}/${g.ch}/${g.msg})${g.kind === "quiz" ? `\n🔐 เฉลย: ||${g.answers.join(" · ")}||` : ""}`),
     line(true),
   ];
   if (g.status === "done") {
@@ -4204,7 +4207,7 @@ function gaAdminMessage(g) {
     });
     comps.push(text(`### 🔑 ผู้ชนะ ↔ คีย์ (ยังไม่ผูกกับใคร)\n${rows.join("\n") || "ไม่มีผู้ชนะ"}\n-# กด #เลข เพื่อติ๊กว่าส่งคีย์ให้แล้ว · ผู้ชนะเอาคีย์ไปผูกเองด้วย /redeem หรือใส่ในสคริปต์`));
     for (let k = 0; k < ws.length; k += 5) comps.push(row(...ws.slice(k, k + 5).map((w) => btn(`#${w.p + 1} ${w.sent ? "ส่งแล้ว" : "ยังไม่ส่ง"}`, w.sent ? "✅" : "📨", w.sent ? 3 : 2, `zh:ga:sent:${g.id}:${w.p}`))));
-    if (g.kind !== "drop") comps.push(row(btn("สุ่มใหม่บางรางวัล", "🔁", 1, `zh:ga:rr:${g.id}`), btn("รายชื่อผู้เข้าร่วม", "👥", 2, `zh:ga:list:${g.id}`)));
+    if (!g.kind || g.kind === "giveaway") comps.push(row(btn("สุ่มใหม่บางรางวัล", "🔁", 1, `zh:ga:rr:${g.id}`), btn("รายชื่อผู้เข้าร่วม", "👥", 2, `zh:ga:list:${g.id}`)));
   } else if (g.status === "wait") {
     comps.push(row(btn("เปิดกล่องเลยตอนนี้", "⚡", 1, `zh:ga:open:${g.id}`), btn("ยกเลิกกิจกรรม", "❌", 4, `zh:ga:cx:${g.id}`)));
   } else if (g.status === "live") {
@@ -4281,6 +4284,15 @@ async function gaTick() {
   await loadGa();
   const now = Date.now();
   for (const g of gaState.list) {
+    if (g.kind === "quiz") {
+      if (g.status === "open" && g.ends <= now) quizFinish(g);
+      else if (g.status === "open" && g.hint && !g.hintShown && quizHintAt(g) <= now) {
+        g.hintShown = true;
+        gaDirty = true;
+        gaCardDirty.add(g.id);
+      }
+      continue;
+    }
     if (g.kind === "drop") {
       if (g.status === "wait" && g.start <= now) dropOpen(g);
       else if (g.status === "live" && g.ends <= now) dropFinish(g);
@@ -4415,6 +4427,135 @@ function dropGrab(res, body, g) {
   } else gaCardDirty.add(g.id);
 }
 
+// ───────────── /quiz: answer the question — the first N correct answers win (shares state, admin panel and keys) ─────────────
+// open (✍️ answer button → private modal, wrong = 10 s cooldown, hint after half the time) → done (all prizes taken or time up → reveal)
+const QUIZ_COLOR = 0x8b5cf6;
+const quizCd = new Map();
+const quizCardAt = new Map();
+const quizNorm = (s) => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
+const quizHintAt = (g) => g.created + (g.ends - g.created) / 2;
+const quizSec = (g, w) => {
+  const s = (w.at - g.created) / 1000;
+  return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s`;
+};
+
+function quizCard(g) {
+  const n = g.prizes.length;
+  const got = g.winners.filter((w) => !w.gone).sort((a, b) => a.p - b.p);
+  const end = Math.floor(g.ends / 1000);
+  const comps = [...gaHeader(g, "🧠 ZERO HUB QUIZ · ตอบคำถามชิงคีย์"), ...gaImage(g), line(true), text(`## ❓ ${g.q}`)];
+  if (g.hint) comps.push(text(g.hintShown ? `💡 **คำใบ้:** ${g.hint}` : `-# 💡 คำใบ้จะโผล่ <t:${Math.floor(quizHintAt(g) / 1000)}:R>`));
+  comps.push(line(), gaPrizeBlock(g), line());
+  comps.push(
+    text(
+      `⏰ **หมดเวลา** <t:${end}:R> · <t:${end}:t>\n✅ ตอบถูกแล้ว **${got.length}/${n}** · ✍️ มีคนตอบ ${g.entrants.length} คน\n-# 🏃 ตอบถูก ${n} คนแรกได้รางวัล · ตอบผิดรอ 10 วินาทีแล้วตอบใหม่ได้ · ไม่สนตัวพิมพ์เล็ก/ใหญ่และช่องว่าง${gaRules(g)}`
+    )
+  );
+  if (got.length) comps.push(text(`### 🏆 ตอบถูกแล้ว\n${got.map((w) => `${gaPrizeLabel(g.prizes[w.p], w.p)} — ${w.fake ? `**${gaEsc(w.n)}**` : `<@${w.u}>`} · \`${quizSec(g, w)}\``).join("\n")}`));
+  comps.push(row(btn("ตอบคำถาม", "✍️", 1, `zh:ga:ans:${g.id}`)));
+  comps.push(gaFoot(g));
+  return { flags: 1 << 15, components: [{ type: 17, accent_color: QUIZ_COLOR, components: comps }] };
+}
+
+async function quizFinish(g) {
+  if (g.status !== "open" || gaDrawing.has(g.id)) return;
+  gaDrawing.add(g.id);
+  try {
+    g.status = "done";
+    g.doneAt = Date.now();
+    gaDirty = true;
+    await gaMakeKeys(g, g.winners.filter((w) => !w.gone));
+    await saveGa().catch(() => {});
+    await gaPatch(g, gaDoneMessage(g)).catch((err) => console.error("quiz done card:", err.message.slice(0, 160)));
+    const real = g.winners.filter((w) => !w.gone && !w.fake).sort((a, b) => a.p - b.p);
+    if (real.length) {
+      await discordApi(`/channels/${g.ch}/messages`, "POST", {
+        content: `🧠 เก่งมาก! ${real.map((w) => `<@${w.u}>`).join(" ")}\nคุณตอบถูกและได้รางวัลจาก **${g.title}** 📩 เปิดทิกเก็ตเพื่อรับรางวัลได้เลย${g.ticket ? ` <#${g.ticket}>` : ""}`,
+        allowed_mentions: { users: real.map((w) => w.u).slice(0, 100) },
+        message_reference: { message_id: g.msg, fail_if_not_exists: false },
+      }).catch((err) => console.error("quiz ping:", err.message.slice(0, 160)));
+    }
+    await gaPostAdmin(g);
+  } finally {
+    gaDrawing.delete(g.id);
+  }
+}
+
+// null = may answer now, otherwise the reason (shown only to that user)
+function quizBlock(body, g) {
+  const uid = ((body.member && body.member.user) || body.user || {}).id;
+  if (g.status !== "open") return g.winners.filter((w) => !w.gone).length >= g.prizes.length ? "😢 รางวัลหมดแล้ว! มีคนตอบถูกครบแล้ว ไว้รอบหน้านะ" : "⏰ หมดเวลาตอบแล้ว ไว้รอบหน้านะ";
+  const mine = g.winners.find((w) => w.u === uid && !w.gone);
+  if (mine) return `✅ คุณตอบถูกไปแล้ว: ${gaPrizeLabel(g.prizes[mine.p], mine.p)} · 📩 เปิดทิกเก็ตรับรางวัลได้เลย`;
+  if (g.winners.filter((w) => !w.gone).length >= g.prizes.length) return "😢 รางวัลหมดแล้ว! ไว้รอบหน้านะ";
+  if (g.role && !((body.member && body.member.roles) || []).includes(g.role)) return `❌ ต้องมียศ <@&${g.role}> ก่อนถึงจะตอบได้`;
+  if (g.minAge && gaAccountAgeDays(uid) < g.minAge) return `❌ บัญชี Discord ต้องมีอายุ ${g.minAge} วันขึ้นไป`;
+  const wait = (quizCd.get(`${g.id}:${uid}`) || 0) - Date.now();
+  if (wait > 0) return `⏳ ตอบผิดไปแล้ว รออีก ${Math.ceil(wait / 1000)} วินาทีค่อยตอบใหม่`;
+  return null;
+}
+
+function quizAsk(res, body, g) {
+  const why = quizBlock(body, g);
+  if (why) return send(res, 200, { type: 4, data: { flags: 64, content: why } });
+  send(res, 200, {
+    type: 9,
+    data: {
+      custom_id: `zh:gaq:${g.id}`,
+      title: "✍️ ตอบคำถาม",
+      components: [row({ type: 4, custom_id: "a", label: "คำตอบของคุณ (คนอื่นไม่เห็น)", style: 1, required: true, max_length: 200, placeholder: String(g.q).replace(/[*_`~#>|]/g, "").slice(0, 100) })],
+    },
+  });
+}
+
+async function handleQuizAnswer(res, body, id) {
+  await loadGa().catch(() => {});
+  const g = gaById(id);
+  if (!g || g.kind !== "quiz") return send(res, 200, { type: 4, data: { flags: 64, content: "ไม่พบกิจกรรมนี้แล้ว" } });
+  const why = quizBlock(body, g);
+  if (why) return send(res, 200, { type: 4, data: { flags: 64, content: why } });
+  const uid = ((body.member && body.member.user) || body.user || {}).id;
+  const a = String(modalValues(body).a || "").trim();
+  if (!g.entrants.some((e) => e.u === uid)) g.entrants.push({ u: uid, n: gaNameOf(body.member, body.user) });
+  g.tries = (g.tries || 0) + 1;
+  gaDirty = true;
+  const na = quizNorm(a);
+  const ok = !!na && g.answers.some((x) => quizNorm(x) === na);
+  if (!ok) {
+    quizCd.set(`${g.id}:${uid}`, Date.now() + 10e3);
+    gaCardDirty.add(g.id);
+    return send(res, 200, { type: 4, data: { flags: 64, content: `❌ **ยังไม่ถูก** ลองใหม่ได้ในอีก 10 วินาที\n-# คำตอบของคุณ: ${gaEsc(a.slice(0, 100))}` } });
+  }
+  const taken = g.winners.filter((w) => !w.gone).length;
+  const w = { p: taken, u: uid, n: gaNameOf(body.member, body.user), at: Date.now() };
+  g.winners.push(w);
+  send(res, 200, {
+    type: 4,
+    data: { flags: 64, content: `🎉 **ถูกต้อง!** คุณตอบถูกเป็นคนที่ ${taken + 1} ได้ ${gaPrizeLabel(g.prizes[w.p], w.p)} (คีย์ ${GA_TIER_TH[g.prizes[w.p].tier]})\n📩 เปิดทิกเก็ตเพื่อรับรางวัลได้เลย${g.ticket ? ` <#${g.ticket}>` : ""}` },
+  });
+  if (taken + 1 >= g.prizes.length) return quizFinish(g);
+  if (Date.now() - (quizCardAt.get(g.id) || 0) > 1200) {
+    quizCardAt.set(g.id, Date.now());
+    gaPatch(g, quizCard(g)).catch(() => gaCardDirty.add(g.id));
+  } else gaCardDirty.add(g.id);
+}
+
+// test mode: fake players answer correctly at random moments (they get no keys)
+function quizDemo(g) {
+  for (let k = 0; k < (g.demo || 0); k++) {
+    setTimeout(() => {
+      const taken = g.winners.filter((w) => !w.gone).length;
+      if (g.status !== "open" || taken >= g.prizes.length) return;
+      const n = `ผู้เล่นทดสอบ ${String(k + 1).padStart(2, "0")}`;
+      g.entrants.push({ u: `demo${k + 1}`, n, fake: true });
+      g.winners.push({ p: taken, u: `demo${k + 1}`, n, fake: true, at: Date.now() });
+      gaDirty = true;
+      if (taken + 1 >= g.prizes.length) quizFinish(g);
+      else gaCardDirty.add(g.id);
+    }, 3000 + crypto.randomInt(22000));
+  }
+}
+
 const GA_PRIZE_FIELDS = [
   { id: "lifetime", name: "คีย์ถาวร", label: "♾️ คีย์ถาวร · กี่รางวัล (ไม่แจกเว้นว่าง)" },
   { id: "7d", name: "คีย์ 7 วัน", label: "👑 คีย์ 7 วัน · กี่รางวัล" },
@@ -4426,11 +4567,12 @@ async function handleGaCommand(res, body) {
   if (!body.guild_id) return send(res, 200, { type: 4, data: { flags: 64, content: "ใช้ในเซิร์ฟเวอร์เท่านั้น" } });
   const o = optionsOf(body.data);
   const resolved = (body.data && body.data.resolved) || {};
-  const kind = body.data.name === "drop" ? "drop" : "giveaway";
+  const kind = body.data.name === "drop" ? "drop" : body.data.name === "quiz" ? "quiz" : "giveaway";
   let ms = 0;
   let delay = 0;
   let windowMs = 0;
   let limit = 0;
+  let answers = [];
   if (kind === "drop") {
     const st = String(o.start || "now").trim().toLowerCase();
     delay = /^(now|ตอนนี้|เลย|0)$/.test(st) ? 0 : gaParseDuration(st);
@@ -4439,6 +4581,12 @@ async function handleGaCommand(res, body) {
     if ((st && !/^(now|ตอนนี้|เลย|0)$/.test(st) && !delay) || delay > 7 * 864e5) return send(res, 200, { type: 4, data: { flags: 64, content: "เวลาเริ่มไม่ถูกต้อง ใส่ `now` หรือ `10m` `2h` `1d` (ไม่เกิน 7 วัน)" } });
     if ((o.random && !windowMs) || windowMs > 7 * 864e5) return send(res, 200, { type: 4, data: { flags: 64, content: "ช่วงสุ่มเวลาไม่ถูกต้อง ใส่แบบ `30m` `2h` (ไม่เกิน 7 วัน)" } });
     if (!limit || limit < 30e3 || limit > 864e5) return send(res, 200, { type: 4, data: { flags: 64, content: "เวลาปิดกล่องไม่ถูกต้อง ใส่แบบ `5m` `30m` `2h` (30 วินาที – 1 วัน)" } });
+  } else if (kind === "quiz") {
+    ms = o.duration ? gaParseDuration(o.duration) : 10 * 60e3;
+    if (!ms || ms < 30e3 || ms > 864e5) return send(res, 200, { type: 4, data: { flags: 64, content: "เวลาไม่ถูกต้อง ใส่แบบ `5m` `10m` `1h` (30 วินาที – 1 วัน)" } });
+    answers = String(o.answer || "").split("|").map((x) => x.trim().slice(0, 100)).filter((x) => quizNorm(x)).slice(0, 10);
+    if (!answers.length) return send(res, 200, { type: 4, data: { flags: 64, content: "ยังไม่ได้ใส่คำตอบที่ถูก (ถ้ามีหลายแบบคั่นด้วย | เช่น `ดาบ|sword`)" } });
+    if (!String(o.question || "").trim()) return send(res, 200, { type: 4, data: { flags: 64, content: "ยังไม่ได้ใส่คำถาม" } });
   } else {
     ms = gaParseDuration(o.duration);
     if (!ms || ms < 30e3 || ms > 30 * 864e5) return send(res, 200, { type: 4, data: { flags: 64, content: "เวลาไม่ถูกต้อง ใส่แบบ `30m` `2h` `1d` `1d12h` (30 วินาที – 30 วัน)" } });
@@ -4457,7 +4605,10 @@ async function handleGaCommand(res, body) {
     at: Date.now(),
     guild: body.guild_id,
     by: (body.member && body.member.user && body.member.user.id) || "",
-    title: String(o.title || "แจกคีย์ Zero Hub").trim().slice(0, 100),
+    title: String(o.title || (kind === "quiz" ? "ตอบคำถามชิงคีย์ Zero Hub" : "แจกคีย์ Zero Hub")).trim().slice(0, 100),
+    q: String(o.question || "").trim().slice(0, 300),
+    answers,
+    hint: String(o.hint || "").trim().slice(0, 300),
     ms,
     kind,
     delay,
@@ -4479,7 +4630,7 @@ async function handleGaCommand(res, body) {
       title: "🎁 ใส่จำนวนรางวัล (รวมไม่เกิน 20)",
       components: [
         ...GA_PRIZE_FIELDS.map((t) => row({ type: 4, custom_id: `n_${t.id}`, label: t.label, style: 1, required: false, max_length: 2, placeholder: "0" })),
-        row({ type: 4, custom_id: "desc", label: "ข้อความในการ์ด (ไม่ใส่ก็ได้)", style: 2, required: false, max_length: 800, placeholder: kind === "drop" ? "กล่องเปิดเมื่อไหร่ กด ⚡ ชิงเลย ให้ไวที่สุด!" : "กดปุ่ม 🎉 เข้าร่วม แล้วรอลุ้นตอนสุ่มสดได้เลย!" }),
+        row({ type: 4, custom_id: "desc", label: "ข้อความในการ์ด (ไม่ใส่ก็ได้)", style: 2, required: false, max_length: 800, placeholder: kind === "quiz" ? "ตอบถูกไวที่สุดได้รางวัลก่อน กด ✍️ ตอบคำถาม เลย!" : kind === "drop" ? "กล่องเปิดเมื่อไหร่ กด ⚡ ชิงเลย ให้ไวที่สุด!" : "กดปุ่ม 🎉 เข้าร่วม แล้วรอลุ้นตอนสุ่มสดได้เลย!" }),
       ],
     },
   });
@@ -4535,7 +4686,7 @@ async function handleGaModal(res, body, id) {
         demo: d.demo,
         status: "open",
         kind: d.kind,
-        entrants: Array.from({ length: d.kind === "drop" ? 0 : d.demo }, (_, i) => ({ u: `demo${i + 1}`, n: `ผู้เล่นทดสอบ ${String(i + 1).padStart(2, "0")}`, fake: true })),
+        entrants: Array.from({ length: d.kind === "giveaway" ? d.demo : 0 }, (_, i) => ({ u: `demo${i + 1}`, n: `ผู้เล่นทดสอบ ${String(i + 1).padStart(2, "0")}`, fake: true })),
         winners: [],
         img: "",
       };
@@ -4548,6 +4699,7 @@ async function handleGaModal(res, body, id) {
         g.ends = g.start + d.limit;
         g.ping = d.ping;
       }
+      if (d.kind === "quiz") Object.assign(g, { q: d.q, answers: d.answers, hint: d.hint, hintShown: false, tries: 0, ping: d.ping });
       const file = d.image ? await fetchImage(d.image) : null;
       if (file) g.img = file.name;
       const msg = gaOpenMessage(g);
@@ -4555,7 +4707,7 @@ async function handleGaModal(res, body, id) {
       let posted;
       try {
         if (d.ping) {
-          await discordApi(`/channels/${d.ch}/messages`, "POST", { content: `<@&${d.ping}> ${d.kind === "drop" ? "📦 **กล่องคีย์กำลังมา! เตรียมนิ้วให้พร้อม**" : "🎉 **กิจกรรมแจกคีย์มาแล้ว!**"}`, allowed_mentions: { roles: [d.ping] } }).catch(() => {});
+          await discordApi(`/channels/${d.ch}/messages`, "POST", { content: `<@&${d.ping}> ${d.kind === "quiz" ? "🧠 **คำถามชิงคีย์มาแล้ว! ตอบถูกไวสุดได้รางวัล**" : d.kind === "drop" ? "📦 **กล่องคีย์กำลังมา! เตรียมนิ้วให้พร้อม**" : "🎉 **กิจกรรมแจกคีย์มาแล้ว!**"}`, allowed_mentions: { roles: [d.ping] } }).catch(() => {});
         }
         posted = file ? await discordPostFile(`/channels/${d.ch}/messages`, payload, file) : await discordApi(`/channels/${d.ch}/messages`, "POST", payload);
       } catch (err) {
@@ -4569,6 +4721,12 @@ async function handleGaModal(res, body, id) {
       await saveGa();
       await gaPostAdmin(g);
       await saveGa().catch(() => {});
+      if (d.kind === "quiz") {
+        quizDemo(g);
+        return {
+          content: `🧠 เริ่มตอบคำถามแล้ว · ${prizes.length} รางวัล · หมดเวลา <t:${Math.floor(g.ends / 1000)}:R>\n🔐 เฉลย: ||${g.answers.join(" · ")}||${g.hint ? `\n💡 คำใบ้โผล่ <t:${Math.floor(quizHintAt(g) / 1000)}:R>` : ""}\n-# แผงแอดมิน + คีย์ของผู้ชนะจะอยู่ที่ ${g.adminCh ? `<#${g.adminCh}>` : "DM ของคุณ"}${g.ticket ? "" : "\n⚠️ ยังไม่ได้ตั้งห้องทิกเก็ต (ตัวเลือก ticket)"}${d.demo ? `\n🧪 โหมดทดสอบ: ผู้เล่นปลอม ${d.demo} คนจะตอบถูกแข่งกับคุณใน 3–25 วินาที (ไม่เจนคีย์ให้)` : ""}`,
+        };
+      }
       if (d.kind === "drop") {
         if (!d.delay && !d.windowMs) dropOpen(g);
         return {
@@ -4591,6 +4749,7 @@ async function handleGaButton(res, body, cid) {
   const user = (body.member && body.member.user) || body.user || {};
   const uid = user.id;
   if (act === "grab") return dropGrab(res, body, g);
+  if (act === "ans") return quizAsk(res, body, g);
   if (act === "join") {
     if (g.status !== "open") return send(res, 200, { type: 4, data: { flags: 64, content: "กิจกรรมนี้ปิดรับแล้ว ⏰" } });
     if (g.entrants.some((e) => e.u === uid)) {
@@ -4627,6 +4786,11 @@ async function handleGaButton(res, body, cid) {
     send(res, 200, { type: 4, data: { flags: 64, content: "⏹️ ปิดกล่องแล้ว" } });
     return dropFinish(g);
   }
+  if (act === "end" && g.kind === "quiz") {
+    if (g.status !== "open") return send(res, 200, { type: 4, data: { flags: 64, content: "กิจกรรมนี้ไม่ได้เปิดอยู่แล้ว" } });
+    send(res, 200, { type: 4, data: { flags: 64, content: "⏹️ จบคำถามแล้ว กำลังเฉลยที่การ์ด" } });
+    return quizFinish(g);
+  }
   if (act === "end") {
     if (g.status !== "open") return send(res, 200, { type: 4, data: { flags: 64, content: "กิจกรรมนี้ไม่ได้เปิดอยู่แล้ว" } });
     g.ends = Date.now();
@@ -4640,7 +4804,7 @@ async function handleGaButton(res, body, cid) {
     gaDirty = true;
     send(res, 200, { type: 7, data: { components: gaAdminMessage(g).components } });
     await gaPatch(g, {
-      components: [{ type: 17, accent_color: 0x64748b, components: [...gaHeader(g, "❌ GIVEAWAY ถูกยกเลิก"), line(true), text("กิจกรรมนี้ถูกยกเลิกโดยแอดมิน ขออภัยในความไม่สะดวก 🙏"), gaFoot(g)] }],
+      components: [{ type: 17, accent_color: 0x64748b, components: [...gaHeader(g, g.kind === "quiz" ? "❌ QUIZ ถูกยกเลิก" : g.kind === "drop" ? "❌ KEY DROP ถูกยกเลิก" : "❌ GIVEAWAY ถูกยกเลิก"), line(true), text("กิจกรรมนี้ถูกยกเลิกโดยแอดมิน ขออภัยในความไม่สะดวก 🙏"), gaFoot(g)] }],
     }).catch(() => {});
     return saveGa().catch(() => {});
   }
@@ -4801,7 +4965,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "prize-form-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "quiz-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
