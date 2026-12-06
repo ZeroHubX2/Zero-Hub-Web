@@ -53,6 +53,8 @@ function isKaitanFreeKey(key) {
 }
 const CDN_URL = env("CDN_URL").replace(/\/+$/, "");
 const CDN_SECRET = env("CDN_SECRET");
+// ลิงก์สำรอง (Cloudflare Worker ส่งต่อมาที่นี่): Worker แนบ token นี้ + IP จริงของผู้ใช้ + โดเมนของ Worker
+const PROXY_TOKEN = env("PROXY_TOKEN") || (CDN_SECRET ? crypto.createHmac("sha256", CDN_SECRET).update("zh-api-proxy").digest("base64url") : "");
 // รูปแบนเนอร์บอทเก็บบน Cloudflare Pages (bandwidth ฟรี)
 const ASSET_BASE = env("ASSET_BASE", `${SHOP_URL}/assets`).replace(/\/+$/, "");
 const TRUEMONEY_BASE = env("TRUEMONEY_BASE", "https://gift.truemoney.com").replace(/\/+$/, "");
@@ -179,7 +181,16 @@ function denyBrowser(req, res) {
   return true;
 }
 
+function viaProxy(req) {
+  const t = req.headers["x-zh-proxy"];
+  return !!PROXY_TOKEN && typeof t === "string" && safeEqual(t, PROXY_TOKEN);
+}
+
 function clientIp(req) {
+  if (viaProxy(req)) {
+    const ip = String(req.headers["x-zh-ip"] || "").trim();
+    if (ip) return ip;
+  }
   const fwd = req.headers["x-forwarded-for"];
   return (typeof fwd === "string" ? fwd.split(",")[0] : req.socket.remoteAddress || "").trim();
 }
@@ -591,7 +602,13 @@ async function handleCore(req, res, url) {
 async function handleLoader(req, res) {
   if (denyBrowser(req, res)) return;
   try {
-    sendText(res, 200, await fetchRepoFile(SCRIPT_FILES.loader));
+    let src = await fetchRepoFile(SCRIPT_FILES.loader);
+    // โหลดผ่านลิงก์สำรอง: ให้ loader เรียกทุกอย่างผ่านโดเมนของลิงก์สำรองด้วย
+    const origin = viaProxy(req) ? String(req.headers["x-zh-origin"] || "") : "";
+    if (/^https:\/\/[a-z0-9.-]+$/i.test(origin)) {
+      src = src.replace(/(local API = ")https:\/\/zerohub-contact\.onrender\.com(")/, (_, a, b) => a + origin + b);
+    }
+    sendText(res, 200, src);
   } catch (err) {
     console.error("loader fetch failed:", err.message);
     sendText(res, 200, 'warn("[Zero Hub] loader unavailable, try again later")');
@@ -4968,7 +4985,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "zday-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "mirror-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
