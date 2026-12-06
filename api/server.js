@@ -46,6 +46,14 @@ const CDN_URL = env("CDN_URL").replace(/\/+$/, "");
 const CDN_SECRET = env("CDN_SECRET");
 // ลิงก์สำรอง (Cloudflare Worker ส่งต่อมาที่นี่): Worker แนบ token นี้ + IP จริงของผู้ใช้ + โดเมนของ Worker
 const PROXY_TOKEN = env("PROXY_TOKEN") || (CDN_SECRET ? crypto.createHmac("sha256", CDN_SECRET).update("zh-api-proxy").digest("base64url") : "");
+// ลายเซ็นคำตอบเช็คคีย์: สคริปต์ที่ obf แล้วฝังคีย์ของเกมตัวเองไว้ (guardKey) และยอมรับเฉพาะคำตอบที่เซ็นถูก
+// ห้ามเปลี่ยน PROXY_TOKEN/CDN_SECRET โดยไม่ตั้ง GUARD_SECRET เป็นค่าเดิมก่อน ไม่งั้นทุกเกมที่ obf แล้วเช็คคีย์ไม่ผ่าน
+const GUARD_ROOT = env("GUARD_SECRET") || (PROXY_TOKEN ? crypto.createHmac("sha256", PROXY_TOKEN).update("zh-guard-root").digest("hex") : "");
+function guardKey(game) {
+  return crypto.createHmac("sha256", GUARD_ROOT).update(`zh-guard:${game}`).digest("hex").slice(0, 48);
+}
+// ข้อความแจ้งเตือนในเกม (ตั้งใน Render env ได้เลย ไม่ต้อง obf ใหม่) เช่น แจ้งปิดปรับปรุง
+const GUARD_NOTICE = env("GUARD_NOTICE").slice(0, 200);
 // รูปแบนเนอร์บอทเก็บบน Cloudflare Pages (bandwidth ฟรี)
 const ASSET_BASE = env("ASSET_BASE", `${SHOP_URL}/assets`).replace(/\/+$/, "");
 const TRUEMONEY_BASE = env("TRUEMONEY_BASE", "https://gift.truemoney.com").replace(/\/+$/, "");
@@ -555,7 +563,14 @@ async function handleKeySession(req, res, url) {
   else if (k.hwid !== hwid) status = "hwid";
   else if (k.expires_at && new Date(k.expires_at).getTime() <= Date.now()) status = "expired";
   if (status !== "ok") return send(res, 200, { ok: false, status, error: KEY_STATUS_TEXT[status] });
-  send(res, 200, { ok: true, status, expires_at: k.expires_at, lifetime: k.hours === null });
+  const out = { ok: true, status, expires_at: k.expires_at, lifetime: k.hours === null };
+  const game = clean(url.searchParams.get("g"), 40).toLowerCase();
+  const nonce = String(url.searchParams.get("n") || "");
+  if (GUARD_ROOT && /^[a-z0-9_-]{1,40}$/.test(game) && /^[A-Za-z0-9]{8,120}$/.test(nonce)) {
+    out.sig = crypto.createHmac("sha256", guardKey(game)).update(`ok|${nonce}`).digest("hex");
+  }
+  if (GUARD_NOTICE) out.notice = GUARD_NOTICE;
+  send(res, 200, out);
 }
 
 // ---- Fast compute cores: plain Luau parts of a script that must run outside the obfuscator's VM
@@ -4957,7 +4972,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "httplink-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "sig-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
