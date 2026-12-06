@@ -2653,6 +2653,9 @@ async function deferred(res, body, work, label) {
 const PUBLIC_URL = env("SCRIPT_URL", "https://api.zerohubx2.com").replace(/\/+$/, "");
 const DISCORD_INVITE = env("DISCORD_INVITE", "https://discord.gg/CYxyhhBNba");
 const LOADSTRING = `loadstring(game:HttpGet("${PUBLIC_URL}/api/script/ZeroHub"))()`;
+// ลิงก์สำรอง http: สำหรับเครื่องที่เช็คใบรับรองไม่ผ่าน (CRYPT_E_REVOCATION_OFFLINE) ผ่าน Worker เดียวกัน
+const BACKUP_URL = env("SCRIPT_URL_BACKUP", "http://api.zerohubx2.com").replace(/\/+$/, "");
+const LOADSTRING_BACKUP = `loadstring(game:HttpGet("${BACKUP_URL}/api/script/ZeroHub"))()`;
 const PANEL_COLOR = 0xff2a4b;
 const PANEL_GAMES = [
   ["🥚", "Break and Steal an Egg"],
@@ -2860,6 +2863,14 @@ async function handlePanelButton(res, body) {
             "**วิธีใช้:** เข้าเกมที่รองรับ → รันใน executor → ใส่คีย์ในหน้าต่างโหลดเดอร์ (ใส่ครั้งเดียว ครั้งต่อไปจำให้เอง)",
             "**How to use:** join a supported game → run it in your executor → enter your key in the loader window (only once, it is remembered)"
           ),
+          T(
+            L,
+            "**ลิงก์สำรอง:** ถ้ารันแล้วขึ้น `CRYPT_E_REVOCATION_OFFLINE` หรือ error เรื่องใบรับรอง (certificate) ให้ใช้อันนี้แทน",
+            "**Backup link:** if you get `CRYPT_E_REVOCATION_OFFLINE` or a certificate error, use this one instead"
+          ),
+          "```lua",
+          LOADSTRING_BACKUP,
+          "```",
           T(
             L,
             `ยังไม่มีคีย์? 🛒 [ซื้อคีย์ที่ร้าน](${SHOP_URL}/shop)`,
@@ -4972,7 +4983,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "sig-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "sig-2" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
