@@ -591,7 +591,7 @@ async function handleLoader(req, res) {
     let src = await fetchRepoFile(SCRIPT_FILES.loader);
     // โหลดผ่านลิงก์สำรอง: ให้ loader เรียกทุกอย่างผ่านโดเมนของลิงก์สำรองด้วย
     const origin = viaProxy(req) ? String(req.headers["x-zh-origin"] || "") : "";
-    if (/^https:\/\/[a-z0-9.-]+$/i.test(origin)) {
+    if (/^https?:\/\/[a-z0-9.-]+$/i.test(origin)) {
       src = src.replace(/(local API = ")https:\/\/zerohub-contact\.onrender\.com(")/, (_, a, b) => a + origin + b);
     }
     sendText(res, 200, src);
@@ -4957,7 +4957,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "newlink-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "httplink-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
