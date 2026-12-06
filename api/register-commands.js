@@ -29,7 +29,6 @@ const GAMES = [
   { name: "🍖 Throw Food For Animals", value: "throwfood" },
   { name: "🏍️ Mahanakhon Racing", value: "mahanakhon" },
   { name: "🗡️ Anime Crusaders X", value: "acx" },
-  { name: "👻 The Pran", value: "thepran" },
   { name: "🧟 Operation Z-Day", value: "zday" },
 ];
 
