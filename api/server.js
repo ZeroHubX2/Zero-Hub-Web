@@ -29,7 +29,6 @@ const SCRIPT_FILES = (() => {
     throwfood: "throwfood.lua",
     mahanakhon: "mahanakhon.lua",
     acx: "acx.lua",
-    aotrkt: "aotrkt.lua",
     thepran: "thepran.lua",
     zday: "zday.lua",
   };
@@ -43,14 +42,6 @@ const TRUEMONEY_PHONE = env("TRUEMONEY_PHONE").replace(/\D/g, "");
 const ADMIN_TOKEN = env("ADMIN_TOKEN");
 const SHOP_URL = env("SHOP_URL", "https://zerohub-shop.pages.dev");
 // Cloudflare Worker ที่ส่งไฟล์สคริปต์ (ไม่ตั้ง = ส่งผ่าน Render แบบเดิม)
-// AoT:R ไก่ตัน: game=aotrkt needs a valid main key AND this ไก่ตัน key (free test: one shared
-// key). KAITAN_FREE=0 closes it (no ไก่ตัน key is accepted until the paid model exists).
-const KAITAN_FREE = env("KAITAN_FREE", "1") !== "0";
-const KAITAN_FREE_KEY = env("KAITAN_FREE_KEY", "ZH ไก่ตันfree");
-function isKaitanFreeKey(key) {
-  const norm = (s) => String(s || "").replace(/\s+/g, "").toUpperCase();
-  return KAITAN_FREE && norm(key) !== "" && norm(key) === norm(KAITAN_FREE_KEY);
-}
 const CDN_URL = env("CDN_URL").replace(/\/+$/, "");
 const CDN_SECRET = env("CDN_SECRET");
 // ลิงก์สำรอง (Cloudflare Worker ส่งต่อมาที่นี่): Worker แนบ token นี้ + IP จริงของผู้ใช้ + โดเมนของ Worker
@@ -530,11 +521,6 @@ async function handleKeyScript(req, res, url) {
   const file = game !== "loader" && Object.prototype.hasOwnProperty.call(SCRIPT_FILES, game) ? SCRIPT_FILES[game] : null;
   if (!file) return sendText(res, 200, "ZHERR:ไม่รองรับเกมนี้");
   if (!key || hwid.length < 4) return sendText(res, 200, `ZHERR:${KEY_STATUS_TEXT.invalid}`);
-  // ไก่ตัน needs BOTH: a valid main key (free ZHFREE- or bought ZH-, checked below like every
-  // game, HWID-locked) and the ไก่ตัน key in &kkey= (free test: the shared key)
-  if (game === "aotrkt" && !isKaitanFreeKey(url.searchParams.get("kkey"))) {
-    return sendText(res, 200, "ZHERR:คีย์ไก่ตันไม่ถูกต้อง (ช่วงทดสอบฟรีใช้ ZH ไก่ตันfree)");
-  }
   const r = await useKey(key, hwid);
   if (r.status !== "ok") return sendText(res, 200, `ZHERR:${KEY_STATUS_TEXT[r.status] || r.status}`);
   try {
@@ -2649,7 +2635,7 @@ async function deferred(res, body, work, label) {
   await finishInteraction(body.token, await job).catch((err) => console.error("interaction followup failed:", label, err.message));
 }
 
-const PUBLIC_URL = env("PUBLIC_URL", "https://zerohub-contact.onrender.com").replace(/\/+$/, "");
+const PUBLIC_URL = env("SCRIPT_URL", "https://api.zerohubx2.com").replace(/\/+$/, "");
 const DISCORD_INVITE = env("DISCORD_INVITE", "https://discord.gg/CYxyhhBNba");
 const LOADSTRING = `loadstring(game:HttpGet("${PUBLIC_URL}/api/script/ZeroHub"))()`;
 const PANEL_COLOR = 0xff2a4b;
@@ -2664,13 +2650,9 @@ const PANEL_GAMES = [
   ["🍖", "Throw Food For Animals"],
   ["🏍️", "Mahanakhon Racing"],
   ["🗡️", "Anime Crusaders X"],
-  ["🐔", "AoT:R ไก่ตัน (ทดสอบฟรี)"],
   ["👻", "The Pran"],
   ["🧟", "Operation Z-Day"],
 ];
-// ไก่ตัน config shown in Get Script (needs the main key + the ไก่ตัน key)
-const KAITAN_CONFIG = `getgenv().ZeroHub = { Key = "คีย์หลักของคุณ", KaitanKey = "${KAITAN_FREE_KEY}", LoaderUI = false, Kaitan = true }\n${LOADSTRING}`;
-
 function btn(label, emoji, style, id) {
   const b = { type: 2, style, label, emoji: { name: emoji } };
   if (style === 5) b.url = id;
@@ -2863,15 +2845,6 @@ async function handlePanelButton(res, body) {
             "**วิธีใช้:** เข้าเกมที่รองรับ → รันใน executor → ใส่คีย์ในหน้าต่างโหลดเดอร์ (ใส่ครั้งเดียว ครั้งต่อไปจำให้เอง)",
             "**How to use:** join a supported game → run it in your executor → enter your key in the loader window (only once, it is remembered)"
           ),
-          ...(KAITAN_FREE
-            ? [
-                "",
-                T(L, "🐔 **AoT:R ไก่ตัน (ทดสอบฟรี)** — ต้องมีคีย์หลัก (ฟรีหรือซื้อ) + คีย์ไก่ตัน", "🐔 **AoT:R Kaitan (free test)** — needs your main key (free or bought) + the Kaitan key"),
-                "```lua",
-                KAITAN_CONFIG,
-                "```",
-              ]
-            : []),
           T(
             L,
             `ยังไม่มีคีย์? 🛒 [ซื้อคีย์ที่ร้าน](${SHOP_URL}/shop)`,
@@ -2964,7 +2937,6 @@ const UPDATE_GAMES = [
   { id: "throwfood", e: "🍖", n: "Throw Food For Animals" },
   { id: "mahanakhon", e: "🏍️", n: "Mahanakhon Racing" },
   { id: "acx", e: "🗡️", n: "Anime Crusaders X" },
-  { id: "aotrkt", e: "🐔", n: "AoT:R ไก่ตัน" },
   { id: "thepran", e: "👻", n: "The Pran" },
   { id: "zday", e: "🧟", n: "Operation Z-Day" },
 ];
@@ -4985,7 +4957,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "mirror-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "newlink-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
