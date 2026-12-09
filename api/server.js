@@ -3943,7 +3943,7 @@ async function handleStatusCommand(res, body) {
 const GA_COLOR = 0xf5b301;
 const GA_MEDALS = ["🥇", "🥈", "🥉"];
 const GA_MAX = 100;
-const GA_BIG = 10;
+const GA_BIG = 20;
 const GA_TIER_EMOJI = { lifetime: "♾️", "7d": "👑", "3d": "🔥", "24h": "⚡" };
 const gaDrafts = new Map();
 let gaState = null;
@@ -5144,7 +5144,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "ga-max-100" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "ga-big-20" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
