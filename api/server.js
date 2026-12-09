@@ -2936,6 +2936,7 @@ async function handlePanelModal(res, body) {
   if (id && id.startsWith("zh:stm:")) return handleStatusModal(res, body, id.slice(7));
   if (id && id.startsWith("zh:gam:")) return handleGaModal(res, body, id.slice(7));
   if (id && id.startsWith("zh:gaq:")) return handleQuizAnswer(res, body, id.slice(7));
+  if (id && id.startsWith("zh:garr:")) return handleGaRerollModal(res, body, id.slice(8));
   const key = modalValue(body);
   const L = langOf(body);
   if (id === "zh:redeem_modal") return deferred(res, body, () => runCommand("redeem", { key }, body.member, body.user, L), "panel-redeem");
@@ -3941,6 +3942,9 @@ async function handleStatusCommand(res, body) {
 // State: memory first (fast joins), saved to shop_meta.giveaways (debounced); resumed after a restart.
 const GA_COLOR = 0xf5b301;
 const GA_MEDALS = ["🥇", "🥈", "🥉"];
+const GA_MAX = 100;
+const GA_BIG = 10;
+const GA_TIER_EMOJI = { lifetime: "♾️", "7d": "👑", "3d": "🔥", "24h": "⚡" };
 const gaDrafts = new Map();
 let gaState = null;
 let gaDirty = false;
@@ -4004,7 +4008,7 @@ function gaParsePrizes(raw) {
     let count = 1;
     const mx = line.match(/\s*[x×]\s*(\d{1,2})\s*$/i);
     if (mx) {
-      count = Math.max(1, Math.min(20, Number(mx[1])));
+      count = Math.max(1, Math.min(GA_MAX, Number(mx[1])));
       line = line.slice(0, mx.index).trim();
     }
     const [namePart, tierPart] = line.includes("|") ? line.split("|").map((x) => x.trim()) : [line, line];
@@ -4015,7 +4019,7 @@ function gaParsePrizes(raw) {
     }
     for (let i = 0; i < count; i++) prizes.push({ name: (namePart || "").slice(0, 80), tier });
   }
-  return { prizes: prizes.slice(0, 20), bad, over: prizes.length > 20 };
+  return { prizes: prizes.slice(0, GA_MAX), bad, over: prizes.length > GA_MAX };
 }
 
 const GA_TIER_TH = { "24h": "24 ชม.", "3d": "3 วัน", "7d": "7 วัน", lifetime: "ถาวร" };
@@ -4042,7 +4046,26 @@ function gaHeader(g, kicker) {
   if (g.desc) top.push(text(g.desc));
   return top;
 }
+function gaGroups(g) {
+  const out = [];
+  g.prizes.forEach((p, i) => {
+    const last = out[out.length - 1];
+    if (last && last.tier === p.tier) last.idx.push(i);
+    else out.push({ tier: p.tier, idx: [i] });
+  });
+  return out;
+}
+const gaTierName = (t) => `${GA_TIER_EMOJI[t] || "🎁"} คีย์ ${GA_TIER_TH[t] || t}`;
+const gaWho = (w) => (w.fake ? `**${gaEsc(w.n)}**` : `<@${w.u}>`);
 function gaPrizeBlock(g) {
+  if (g.prizes.length > GA_BIG) {
+    const lines = gaGroups(g).map((gr) => {
+      const a = gr.idx[0] + 1;
+      const b = gr.idx[gr.idx.length - 1] + 1;
+      return `${gaTierName(gr.tier)} × **${gr.idx.length}** · -# อันดับ #${a}${b > a ? `–#${b}` : ""}`;
+    });
+    return text(`### 🎁 รางวัล ${g.prizes.length} รางวัล\n${lines.join("\n")}`);
+  }
   return text(`### 🎁 รางวัล ${g.prizes.length} รางวัล\n${g.prizes.map((p, i) => `${gaPrizeLabel(p, i)}${String(p.name || "").includes(GA_TIER_TH[p.tier]) ? "" : ` · \`คีย์ ${GA_TIER_TH[p.tier] || p.tier}\``}`).join("\n")}`);
 }
 function gaRules(g) {
@@ -4084,6 +4107,17 @@ function gaOpenMessage(g) {
 }
 
 function gaWinnerLines(g) {
+  if (g.prizes.length > GA_BIG) {
+    const live = g.winners.filter((x) => !x.gone);
+    return gaGroups(g)
+      .map((gr) => {
+        const ws = gr.idx.map((i) => live.find((x) => x.p === i)).filter(Boolean);
+        if (!ws.length && g.status !== "done") return null;
+        const miss = gr.idx.length - ws.length;
+        return `**${gaTierName(gr.tier)}** (${ws.length}/${gr.idx.length})\n${ws.map(gaWho).join(" ")}${g.status === "done" && miss ? `${ws.length ? " · " : ""}*ไม่มีผู้ชนะ ${miss} รางวัล*` : ""}`;
+      })
+      .filter(Boolean);
+  }
   return g.prizes
     .map((p, i) => {
       const w = g.winners.find((x) => x.p === i && !x.gone);
@@ -4191,6 +4225,65 @@ async function gaSpin(g, i, first) {
   return winner;
 }
 
+function gaBatchMessage(g, gr, reel, phase, picked) {
+  const done = gaWinnerLines(g);
+  let body;
+  if (phase.count) body = `# ${["", "1️⃣", "2️⃣", "3️⃣"][phase.count]}\n-# เตรียมตัวลุ้น…`;
+  else if (phase.hit) body = `### 🎊 ได้ ${picked.length} คน!\n${picked.map(gaWho).join(" ")}`;
+  else body = `-# ▫️ ${gaEsc(reel[0])}\n## ▶ ${gaEsc(reel[1])} ◀\n-# ▫️ ${gaEsc(reel[2])}\n-# 🎲 ${"▰".repeat(phase.speed)}${"▱".repeat(Math.max(0, 7 - phase.speed))}`;
+  return {
+    components: [
+      {
+        type: 17,
+        accent_color: phase.hit ? 0x22c55e : 0xa855f7,
+        components: [
+          text(`-# 🎰 กำลังสุ่มผู้ชนะ · ${g.prizes.length} รางวัล`),
+          text(`# ${g.title}`),
+          line(true),
+          text(`### กำลังสุ่ม: ${gaTierName(gr.tier)} × ${gr.idx.length}\n-# ผู้เข้าร่วม ${g.entrants.length} คน`),
+          text(body),
+          ...(done.length && !phase.hit ? [line(), text(`### 🏆 ผู้ชนะที่ออกแล้ว\n${done.join("\n")}`)] : []),
+        ],
+      },
+    ],
+  };
+}
+
+async function gaSpinBatch(g, gr, first) {
+  const pool = gaPickPool(g).slice();
+  if (!pool.length) return [];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const picked = pool.slice(0, gr.idx.length);
+  const names = g.entrants.map((e) => e.n);
+  const rnd = () => names[crypto.randomInt(names.length)];
+  if (first) for (const c of [3, 2, 1]) {
+    await gaPatch(g, gaBatchMessage(g, gr, [], { count: c }, []));
+    await gaSleep(1000);
+  }
+  for (const [k, ms] of [1000, 1100, 1400].entries()) {
+    await gaPatch(g, gaBatchMessage(g, gr, [rnd(), rnd(), rnd()], { speed: Math.max(1, 7 - k) }, []));
+    await gaSleep(ms);
+  }
+  picked.forEach((w, k) => g.winners.push({ p: gr.idx[k], u: w.u, n: w.n, fake: !!w.fake, at: Date.now() }));
+  await gaPatch(g, gaBatchMessage(g, gr, [], { hit: true }, picked));
+  await gaSleep(2600);
+  return picked;
+}
+
+async function gaMentionPost(g, users, head, tail) {
+  for (let k = 0; k < users.length; k += 50) {
+    const part = users.slice(k, k + 50);
+    await discordApi(`/channels/${g.ch}/messages`, "POST", {
+      content: `${head} ${part.map((u) => `<@${u}>`).join(" ")}\n${tail}`,
+      allowed_mentions: { users: part },
+      message_reference: { message_id: g.msg, fail_if_not_exists: false },
+    }).catch((err) => console.error("giveaway ping:", err.message.slice(0, 160)));
+  }
+}
+
 async function gaMakeKeys(g, list) {
   const tiers = await getTiers(true).catch(() => []);
   for (const w of list) {
@@ -4212,7 +4305,29 @@ function gaAdminMessage(g) {
     text(`-# 🎛️ แผงแอดมิน · เห็นเฉพาะห้องนี้\n## ${g.kind === "drop" ? "⚡" : g.kind === "quiz" ? "🧠" : "🎉"} ${g.title}\n${st}${g.kind === "drop" ? "" : g.kind === "quiz" ? ` · ✍️ ตอบแล้ว ${g.entrants.length} คน · ✅ ${g.winners.filter((w) => !w.gone).length}/${g.prizes.length}` : ` · 👥 ${g.entrants.length} คน`} · 🆔 \`${g.id}\`\n-# [ไปที่การ์ดกิจกรรม](https://discord.com/channels/${g.guild}/${g.ch}/${g.msg})${g.kind === "quiz" ? `\n🔐 เฉลย: ||${g.answers.join(" · ")}||` : ""}`),
     line(true),
   ];
-  if (g.status === "done") {
+  if (g.status === "done" && g.prizes.length > GA_BIG) {
+    const ws = g.winners.filter((w) => !w.gone).sort((a, b) => a.p - b.p);
+    const sent = ws.filter((w) => w.sent).length;
+    comps.push(text(`### 🔑 ผู้ชนะ ${ws.length} คน · ✅ ส่งคีย์แล้ว ${sent}/${ws.filter((w) => !w.fake).length}\n-# รายชื่อผู้ชนะ ↔ คีย์ ส่งเป็นข้อความแยกด้านล่างแผงนี้ · เลือกชื่อในเมนูเพื่อติ๊ก/ยกเลิกติ๊ก "ส่งแล้ว"`));
+    for (let k = 0; k < ws.length && k < 100; k += 25) {
+      const part = ws.slice(k, k + 25);
+      comps.push(
+        row({
+          type: 3,
+          custom_id: `zh:ga:sel:${g.id}:${k}`,
+          placeholder: `ติ๊กส่งแล้ว · อันดับ #${part[0].p + 1}–#${part[part.length - 1].p + 1}`,
+          min_values: 1,
+          max_values: part.length,
+          options: part.map((w) => ({
+            label: `#${w.p + 1} ${w.n || w.u}`.slice(0, 100),
+            value: String(w.p),
+            description: `${w.sent ? "✅ ส่งแล้ว" : "⬜ ยังไม่ส่ง"} · คีย์ ${GA_TIER_TH[g.prizes[w.p].tier] || ""}${w.fake ? " · ผู้เล่นปลอม" : ""}`.slice(0, 100),
+          })),
+        })
+      );
+    }
+    if (!g.kind || g.kind === "giveaway") comps.push(row(btn("สุ่มใหม่บางรางวัล", "🔁", 1, `zh:ga:rr:${g.id}`), btn("รายชื่อผู้เข้าร่วม", "👥", 2, `zh:ga:list:${g.id}`)));
+  } else if (g.status === "done") {
     const ws = g.winners.filter((w) => !w.gone).sort((a, b) => a.p - b.p);
     const rows = ws.map((w) => {
       const p = g.prizes[w.p];
@@ -4233,11 +4348,32 @@ function gaAdminMessage(g) {
   return { flags: 1 << 15, components: [{ type: 17, accent_color: g.status === "done" ? 0x22c55e : GA_COLOR, components: comps }] };
 }
 
+function gaKeyLine(g, w) {
+  const p = g.prizes[w.p];
+  const key = w.fake ? "— (ผู้เล่นปลอม)" : w.key ? `\`${w.key}\`` : `⚠️ เจนคีย์ไม่สำเร็จ${w.keyErr ? ` (${w.keyErr})` : ""}`;
+  return `**#${w.p + 1}** ${GA_TIER_EMOJI[p.tier] || "🎁"} ${GA_TIER_TH[p.tier] || p.tier} · ${w.fake ? gaEsc(w.n) : `<@${w.u}> (${gaEsc(w.n)})`} · 🔑 ${key}`;
+}
+async function gaPostKeyList(g) {
+  if (g.keysPosted || g.status !== "done" || g.prizes.length <= GA_BIG || !g.adminCh) return;
+  g.keysPosted = true;
+  gaDirty = true;
+  const lines = g.winners.filter((w) => !w.gone).sort((a, b) => a.p - b.p).map((w) => gaKeyLine(g, w));
+  let buf = `🔑 **${g.title}** · ผู้ชนะ ↔ คีย์ (ยังไม่ผูกกับใคร)`;
+  for (const l of lines) {
+    if (buf.length + l.length + 1 > 1900) {
+      await discordApi(`/channels/${g.adminCh}/messages`, "POST", { content: buf, allowed_mentions: { parse: [] } }).catch((err) => console.error("giveaway keys:", err.message.slice(0, 160)));
+      buf = "";
+    }
+    buf += (buf ? "\n" : "") + l;
+  }
+  if (buf) await discordApi(`/channels/${g.adminCh}/messages`, "POST", { content: buf, allowed_mentions: { parse: [] } }).catch((err) => console.error("giveaway keys:", err.message.slice(0, 160)));
+}
 async function gaPostAdmin(g) {
   const msg = gaAdminMessage(g);
   try {
     if (g.adminMsg) {
       await discordApi(`/channels/${g.adminCh}/messages/${g.adminMsg}`, "PATCH", { components: msg.components, allowed_mentions: { parse: [] } });
+      await gaPostKeyList(g);
       return;
     }
     let ch = g.adminCh;
@@ -4249,6 +4385,7 @@ async function gaPostAdmin(g) {
     g.adminCh = ch;
     g.adminMsg = posted.id;
     gaDirty = true;
+    await gaPostKeyList(g);
   } catch (err) {
     console.error("giveaway admin post:", err.message.slice(0, 200));
   }
@@ -4264,10 +4401,18 @@ async function gaDraw(g) {
     await saveGa().catch(() => {});
     gaPostAdmin(g).catch(() => {});
     let first = true;
-    for (let i = g.prizes.length - 1; i >= 0; i--) {
-      if (!gaPickPool(g).length) break;
-      await gaSpin(g, i, first);
-      first = false;
+    if (g.prizes.length > GA_BIG) {
+      for (const gr of gaGroups(g).reverse()) {
+        if (!gaPickPool(g).length) break;
+        await gaSpinBatch(g, gr, first);
+        first = false;
+      }
+    } else {
+      for (let i = g.prizes.length - 1; i >= 0; i--) {
+        if (!gaPickPool(g).length) break;
+        await gaSpin(g, i, first);
+        first = false;
+      }
     }
     g.status = "done";
     g.doneAt = Date.now();
@@ -4276,13 +4421,7 @@ async function gaDraw(g) {
     await saveGa().catch(() => {});
     await gaPatch(g, gaDoneMessage(g));
     const real = g.winners.filter((w) => !w.gone && !w.fake).sort((a, b) => a.p - b.p);
-    if (real.length) {
-      await discordApi(`/channels/${g.ch}/messages`, "POST", {
-        content: `🎉 ยินดีด้วย ${real.map((w) => `<@${w.u}>`).join(" ")}\nคุณได้รับรางวัลจาก **${g.title}** 📩 เปิดทิกเก็ตเพื่อรับรางวัลได้เลย${g.ticket ? ` <#${g.ticket}>` : ""}`,
-        allowed_mentions: { users: real.map((w) => w.u).slice(0, 100) },
-        message_reference: { message_id: g.msg, fail_if_not_exists: false },
-      }).catch((err) => console.error("giveaway ping:", err.message.slice(0, 160)));
-    }
+    if (real.length) await gaMentionPost(g, real.map((w) => w.u), "🎉 ยินดีด้วย", `คุณได้รับรางวัลจาก **${g.title}** 📩 เปิดทิกเก็ตเพื่อรับรางวัลได้เลย${g.ticket ? ` <#${g.ticket}>` : ""}`);
     await gaPostAdmin(g);
   } catch (err) {
     console.error("giveaway draw failed:", g.id, err.message.slice(0, 200));
@@ -4356,7 +4495,7 @@ function dropCard(g) {
       .sort((a, b) => a.p - b.p)
       .map((w) => `${gaPrizeLabel(g.prizes[w.p], w.p)} — ${w.fake ? `**${gaEsc(w.n)}**` : `<@${w.u}>`} · \`${((w.at - g.openedAt) / 1000).toFixed(1)}s\``);
     comps.push(text(`## ⚡ ชิงเลย! เหลือ ${left}/${n}\n${bar.length <= 40 * 2 ? bar : ""}\n-# ปิดกล่อง <t:${Math.floor(g.ends / 1000)}:R> ถ้ายังไม่หมด${gaRules(g)}`));
-    if (list.length) comps.push(text(`### 🏆 ได้แล้ว\n${list.join("\n")}`));
+    if (list.length) comps.push(text(`### 🏆 ได้แล้ว\n${n > GA_BIG ? gaWinnerLines(g).join("\n") : list.join("\n")}`));
     comps.push(row(btn("ชิงเลย!", "⚡", 3, `zh:ga:grab:${g.id}`)));
   }
   comps.push(gaFoot(g));
@@ -4402,13 +4541,7 @@ async function dropFinish(g) {
     await gaPatch(g, gaDoneMessage(g)).catch((err) => console.error("drop done card:", err.message.slice(0, 160)));
     if (g.openPing) discordApi(`/channels/${g.ch}/messages/${g.openPing}`, "DELETE").catch(() => {});
     const real = g.winners.filter((w) => !w.gone && !w.fake).sort((a, b) => a.p - b.p);
-    if (real.length) {
-      await discordApi(`/channels/${g.ch}/messages`, "POST", {
-        content: `⚡ ไวมาก! ${real.map((w) => `<@${w.u}>`).join(" ")}\nคุณชิงรางวัลจาก **${g.title}** ได้ 📩 เปิดทิกเก็ตเพื่อรับรางวัลได้เลย${g.ticket ? ` <#${g.ticket}>` : ""}`,
-        allowed_mentions: { users: real.map((w) => w.u).slice(0, 100) },
-        message_reference: { message_id: g.msg, fail_if_not_exists: false },
-      }).catch((err) => console.error("drop ping:", err.message.slice(0, 160)));
-    }
+    if (real.length) await gaMentionPost(g, real.map((w) => w.u), "⚡ ไวมาก!", `คุณชิงรางวัลจาก **${g.title}** ได้ 📩 เปิดทิกเก็ตเพื่อรับรางวัลได้เลย${g.ticket ? ` <#${g.ticket}>` : ""}`);
     await gaPostAdmin(g);
   } finally {
     gaDrawing.delete(g.id);
@@ -4466,7 +4599,8 @@ function quizCard(g) {
       `⏰ **หมดเวลา** <t:${end}:R> · <t:${end}:t>\n✅ ตอบถูกแล้ว **${got.length}/${n}** · ✍️ มีคนตอบ ${g.entrants.length} คน\n-# 🏃 ตอบถูก ${n} คนแรกได้รางวัล · ตอบผิดรอ 10 วินาทีแล้วตอบใหม่ได้ · ไม่สนตัวพิมพ์เล็ก/ใหญ่และช่องว่าง${gaRules(g)}`
     )
   );
-  if (got.length) comps.push(text(`### 🏆 ตอบถูกแล้ว\n${got.map((w) => `${gaPrizeLabel(g.prizes[w.p], w.p)} — ${w.fake ? `**${gaEsc(w.n)}**` : `<@${w.u}>`} · \`${quizSec(g, w)}\``).join("\n")}`));
+  if (got.length && n > GA_BIG) comps.push(text(`### 🏆 ตอบถูกแล้ว\n${gaWinnerLines(g).join("\n")}`));
+  else if (got.length) comps.push(text(`### 🏆 ตอบถูกแล้ว\n${got.map((w) => `${gaPrizeLabel(g.prizes[w.p], w.p)} — ${w.fake ? `**${gaEsc(w.n)}**` : `<@${w.u}>`} · \`${quizSec(g, w)}\``).join("\n")}`));
   comps.push(row(btn("ตอบคำถาม", "✍️", 1, `zh:ga:ans:${g.id}`)));
   comps.push(gaFoot(g));
   return { flags: 1 << 15, components: [{ type: 17, accent_color: QUIZ_COLOR, components: comps }] };
@@ -4483,13 +4617,7 @@ async function quizFinish(g) {
     await saveGa().catch(() => {});
     await gaPatch(g, gaDoneMessage(g)).catch((err) => console.error("quiz done card:", err.message.slice(0, 160)));
     const real = g.winners.filter((w) => !w.gone && !w.fake).sort((a, b) => a.p - b.p);
-    if (real.length) {
-      await discordApi(`/channels/${g.ch}/messages`, "POST", {
-        content: `🧠 เก่งมาก! ${real.map((w) => `<@${w.u}>`).join(" ")}\nคุณตอบถูกและได้รางวัลจาก **${g.title}** 📩 เปิดทิกเก็ตเพื่อรับรางวัลได้เลย${g.ticket ? ` <#${g.ticket}>` : ""}`,
-        allowed_mentions: { users: real.map((w) => w.u).slice(0, 100) },
-        message_reference: { message_id: g.msg, fail_if_not_exists: false },
-      }).catch((err) => console.error("quiz ping:", err.message.slice(0, 160)));
-    }
+    if (real.length) await gaMentionPost(g, real.map((w) => w.u), "🧠 เก่งมาก!", `คุณตอบถูกและได้รางวัลจาก **${g.title}** 📩 เปิดทิกเก็ตเพื่อรับรางวัลได้เลย${g.ticket ? ` <#${g.ticket}>` : ""}`);
     await gaPostAdmin(g);
   } finally {
     gaDrawing.delete(g.id);
@@ -4642,7 +4770,7 @@ async function handleGaCommand(res, body) {
     type: 9,
     data: {
       custom_id: `zh:gam:${id}`,
-      title: "🎁 ใส่จำนวนรางวัล (รวมไม่เกิน 20)",
+      title: `🎁 ใส่จำนวนรางวัล (รวมไม่เกิน ${GA_MAX})`,
       components: [
         ...GA_PRIZE_FIELDS.map((t) => row({ type: 4, custom_id: `n_${t.id}`, label: t.label, style: 1, required: false, max_length: 2, placeholder: "0" })),
         row({ type: 4, custom_id: "desc", label: "ข้อความในการ์ด (ไม่ใส่ก็ได้)", style: 2, required: false, max_length: 800, placeholder: kind === "quiz" ? "ตอบถูกไวที่สุดได้รางวัลก่อน กด ✍️ ตอบคำถาม เลย!" : kind === "drop" ? "กล่องเปิดเมื่อไหร่ กด ⚡ ชิงเลย ให้ไวที่สุด!" : "กดปุ่ม 🎉 เข้าร่วม แล้วรอลุ้นตอนสุ่มสดได้เลย!" }),
@@ -4665,15 +4793,15 @@ async function handleGaModal(res, body, id) {
     if (!Number.isFinite(n)) bad.push(`${t.label}: "${raw}"`);
     else for (let i = 0; i < n; i++) prizes.push({ name: t.name, tier: t.id });
   }
-  if (bad.length || !prizes.length || prizes.length > 20) {
+  if (bad.length || !prizes.length || prizes.length > GA_MAX) {
     return send(res, 200, {
       type: 4,
       data: {
         flags: 64,
         content: bad.length
           ? `❌ ใส่ได้แค่ตัวเลข:\n${bad.map((b) => `- ${b}`).join("\n")}\nพิมพ์คำสั่งใหม่อีกครั้ง`
-          : prizes.length > 20
-          ? `❌ รวมได้ไม่เกิน 20 รางวัล (ใส่มา ${prizes.length}) พิมพ์คำสั่งใหม่อีกครั้ง`
+          : prizes.length > GA_MAX
+          ? `❌ รวมได้ไม่เกิน ${GA_MAX} รางวัล (ใส่มา ${prizes.length}) พิมพ์คำสั่งใหม่อีกครั้ง`
           : "❌ ยังไม่ได้ใส่จำนวนรางวัล ใส่ตัวเลขอย่างน้อย 1 ช่อง แล้วพิมพ์คำสั่งใหม่อีกครั้ง",
       },
     });
@@ -4823,6 +4951,15 @@ async function handleGaButton(res, body, cid) {
     }).catch(() => {});
     return saveGa().catch(() => {});
   }
+  if (act === "sel") {
+    for (const v of (body.data && body.data.values) || []) {
+      const w = g.winners.find((x) => x.p === Number(v) && !x.gone);
+      if (w) w.sent = !w.sent;
+    }
+    gaDirty = true;
+    send(res, 200, { type: 7, data: { components: gaAdminMessage(g).components } });
+    return saveGa().catch(() => {});
+  }
   if (act === "sent") {
     const w = g.winners.find((x) => x.p === Number(arg) && !x.gone);
     if (w) w.sent = !w.sent;
@@ -4834,6 +4971,16 @@ async function handleGaButton(res, body, cid) {
     if (g.status !== "done") return send(res, 200, { type: 4, data: { flags: 64, content: "สุ่มใหม่ได้หลังกิจกรรมจบแล้วเท่านั้น" } });
     const ws = g.winners.filter((w) => !w.gone).sort((a, b) => a.p - b.p);
     if (!ws.length) return send(res, 200, { type: 4, data: { flags: 64, content: "ไม่มีผู้ชนะให้สุ่มใหม่" } });
+    if (ws.length > 25) {
+      return send(res, 200, {
+        type: 9,
+        data: {
+          custom_id: `zh:garr:${g.id}`,
+          title: "🔁 สุ่มใหม่บางรางวัล",
+          components: [row({ type: 4, custom_id: "n", label: `อันดับรางวัลที่จะสุ่มใหม่ (1-${g.prizes.length})`, style: 1, required: true, max_length: 3, placeholder: "เช่น 12" })],
+        },
+      });
+    }
     return send(res, 200, {
       type: 4,
       data: {
@@ -4850,12 +4997,27 @@ async function handleGaButton(res, body, cid) {
       },
     });
   }
-  if (act === "rrp") {
-    const p = Number(((body.data && body.data.values) || [])[0]);
+  if (act === "rrp") return gaReroll(res, g, Number(((body.data && body.data.values) || [])[0]), 7);
+  send(res, 200, { type: 4, data: { flags: 64, content: "ไม่รู้จักปุ่มนี้" } });
+}
+
+async function handleGaRerollModal(res, body, id) {
+  await loadGa().catch(() => {});
+  const g = gaById(id);
+  if (!g) return send(res, 200, { type: 4, data: { flags: 64, content: "ไม่พบกิจกรรมนี้แล้ว" } });
+  const raw = String(modalValues(body).n || "").trim();
+  const n = /^[0-9]{1,3}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isFinite(n) || n < 1 || n > g.prizes.length) return send(res, 200, { type: 4, data: { flags: 64, content: `❌ ใส่อันดับ 1-${g.prizes.length}` } });
+  return gaReroll(res, g, n - 1, 4);
+}
+
+async function gaReroll(res, g, p, rtype) {
+  const reply = (content) => send(res, 200, { type: rtype, data: rtype === 7 ? { content, components: [] } : { flags: 64, content } });
+  {
     const old = g.winners.find((x) => x.p === p && !x.gone);
-    if (!old || g.status !== "done" || gaDrawing.has(g.id)) return send(res, 200, { type: 7, data: { content: "สุ่มใหม่ไม่ได้ตอนนี้", components: [] } });
-    if (!gaPickPool(g).filter((e) => e.u !== old.u).length) return send(res, 200, { type: 7, data: { content: "ไม่มีผู้เข้าร่วมเหลือให้สุ่มแล้ว", components: [] } });
-    send(res, 200, { type: 7, data: { content: `🔁 กำลังสุ่มรางวัล #${p + 1} ใหม่ที่การ์ด…`, components: [] } });
+    if (!old || g.status !== "done" || gaDrawing.has(g.id)) return reply("สุ่มใหม่ไม่ได้ตอนนี้");
+    if (!gaPickPool(g).filter((e) => e.u !== old.u).length) return reply("ไม่มีผู้เข้าร่วมเหลือให้สุ่มแล้ว");
+    reply(`🔁 กำลังสุ่มรางวัล #${p + 1} ใหม่ที่การ์ด…`);
     gaDrawing.add(g.id);
     try {
       old.gone = true;
@@ -4875,15 +5037,17 @@ async function handleGaButton(res, body, cid) {
         }).catch(() => {});
       }
       await gaPostAdmin(g);
+      const nw = g.winners.find((x) => x.p === p && !x.gone);
+      if (nw && g.prizes.length > GA_BIG && g.adminCh) {
+        await discordApi(`/channels/${g.adminCh}/messages`, "POST", { content: `🔁 สุ่มใหม่ · ${gaKeyLine(g, nw)}`, allowed_mentions: { parse: [] } }).catch(() => {});
+      }
     } catch (err) {
       console.error("giveaway reroll:", err.message.slice(0, 200));
       g.status = "done";
     } finally {
       gaDrawing.delete(g.id);
     }
-    return;
   }
-  send(res, 200, { type: 4, data: { flags: 64, content: "ไม่รู้จักปุ่มนี้" } });
 }
 
 const BOOTED_AT = Date.now();
@@ -4980,7 +5144,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "pran-off-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "ga-max-100" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
