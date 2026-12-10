@@ -16,7 +16,7 @@ const GITHUB_TOKEN = env("GITHUB_TOKEN");
 const GITHUB_REPO = env("GITHUB_REPO");
 const GITHUB_BRANCH = env("GITHUB_BRANCH", "main");
 const GITHUB_API = env("GITHUB_API", "https://api.github.com").replace(/\/+$/, "");
-const HIDDEN_GAMES = new Set(["thepran"]);
+const HIDDEN_GAMES = new Set([]);
 const SCRIPT_FILES = (() => {
   const defaults = {
     loader: "loader.lua",
@@ -2669,6 +2669,7 @@ const PANEL_GAMES = [
   ["🍖", "Throw Food For Animals"],
   ["🏍️", "Mahanakhon Racing"],
   ["🗡️", "Anime Crusaders X"],
+  ["👻", "The Pran"],
   ["🧟", "Operation Z-Day"],
 ];
 function btn(label, emoji, style, id) {
@@ -2964,6 +2965,7 @@ const UPDATE_GAMES = [
   { id: "throwfood", e: "🍖", n: "Throw Food For Animals" },
   { id: "mahanakhon", e: "🏍️", n: "Mahanakhon Racing" },
   { id: "acx", e: "🗡️", n: "Anime Crusaders X" },
+  { id: "thepran", e: "👻", n: "The Pran" },
   { id: "zday", e: "🧟", n: "Operation Z-Day" },
 ];
 const UPDATE_TYPES = {
@@ -5146,7 +5148,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "pran-test-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "pran-release-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
