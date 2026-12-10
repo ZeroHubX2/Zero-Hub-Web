@@ -16,6 +16,7 @@ const GITHUB_TOKEN = env("GITHUB_TOKEN");
 const GITHUB_REPO = env("GITHUB_REPO");
 const GITHUB_BRANCH = env("GITHUB_BRANCH", "main");
 const GITHUB_API = env("GITHUB_API", "https://api.github.com").replace(/\/+$/, "");
+const HIDDEN_GAMES = new Set(["thepran"]);
 const SCRIPT_FILES = (() => {
   const defaults = {
     loader: "loader.lua",
@@ -30,6 +31,7 @@ const SCRIPT_FILES = (() => {
     mahanakhon: "mahanakhon.lua",
     acx: "acx.lua",
     zday: "zday.lua",
+    thepran: "thepran.lua",
   };
   try {
     return { ...defaults, ...JSON.parse(env("SCRIPT_FILES", "{}")) };
@@ -1696,7 +1698,7 @@ async function getStats() {
     const [r] = await db("rpc/shop_stats", { method: "POST", body: {} });
     statsCache = {
       at: Date.now(),
-      data: { members: Number(r.members), sold: Number(r.sold), active: Number(r.active), games: Object.keys(SCRIPT_FILES).length - 1 },
+      data: { members: Number(r.members), sold: Number(r.sold), active: Number(r.active), games: Object.keys(SCRIPT_FILES).filter((g) => g !== "loader" && !HIDDEN_GAMES.has(g)).length },
     };
   }
   return statsCache.data;
@@ -5144,7 +5146,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "ga-big-20" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "pran-test-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
