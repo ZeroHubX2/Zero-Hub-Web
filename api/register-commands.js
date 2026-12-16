@@ -31,6 +31,7 @@ const GAMES = [
   { name: "🗡️ Anime Crusaders X", value: "acx" },
   { name: "👻 The Pran", value: "thepran" },
   { name: "🧟 Operation Z-Day", value: "zday" },
+  { name: "🌴 คนใต้เนทีฟ", value: "khontai" },
 ];
 
 const UPDATE_TYPES = [
