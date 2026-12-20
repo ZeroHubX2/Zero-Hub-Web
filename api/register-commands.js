@@ -55,6 +55,7 @@ const TIERS = [
   { name: "3 วัน", value: "3d" },
   { name: "7 วัน", value: "7d" },
   { name: "ถาวร", value: "lifetime" },
+  { name: "17 วัน (แจกบูสเตอร์)", value: "boost17" },
 ];
 
 const PERIODS = [

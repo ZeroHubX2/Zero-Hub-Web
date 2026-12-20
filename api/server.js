@@ -332,6 +332,14 @@ async function getTier(id) {
   return rows[0] || null;
 }
 
+const GIFT_TIERS = new Set(["boost17"]);
+
+async function getGiveTier(id) {
+  const rows = await db(`key_tiers?select=*&id=eq.${q(id)}`);
+  const t = rows[0];
+  return t && (t.is_active || GIFT_TIERS.has(t.id)) ? t : null;
+}
+
 async function getKey(key) {
   const rows = await db(`keys?select=*&key=eq.${q(key)}`);
   return rows[0] || null;
@@ -1377,7 +1385,7 @@ async function handlePromoRedeem(req, res, cors) {
     k = (await updateKey(k.key, { discord_id: discordId }).catch(() => null)) || k;
     grantBuyerRole(discordId).catch(() => {});
   }
-  const tier = await getTier(k.tier);
+  const tier = await getGiveTier(k.tier);
   postWebhook(SALES_WEBHOOK_URL, {
     username: "ZeroHub Shop",
     embeds: [{ title: r.kind === "random" ? "🎲 สุ่มคีย์จากโค้ด" : "🎁 ใช้โค้ดรับคีย์ฟรี", color: 0xff2a4b, fields: [{ name: "ผู้ใช้", value: who }, { name: "โค้ด", value: code, inline: true }, { name: "แพ็กเกจ", value: tier ? tier.name : k.tier, inline: true }, { name: "คีย์", value: `||${k.key}||`, inline: true }], timestamp: new Date().toISOString() }],
@@ -1798,7 +1806,7 @@ async function salesReport(range) {
   for (const k of keys) {
     r.keys[k.source] = (r.keys[k.source] || 0) + 1;
     r.keys.total++;
-    if (k.source !== "promo") r.keys.tiers[k.tier] = (r.keys.tiers[k.tier] || 0) + 1;
+    if (k.source !== "promo" && !GIFT_TIERS.has(k.tier)) r.keys.tiers[k.tier] = (r.keys.tiers[k.tier] || 0) + 1;
   }
   r.days = [...days.values()].sort((a, b) => (a.day < b.day ? -1 : 1)).map((d) => ({ ...d, truemoney: money(d.truemoney), manual: money(d.manual), total: money(d.truemoney + d.manual) }));
   const months = new Map();
@@ -2076,7 +2084,7 @@ async function handleAdmin(req, res, cors, path, url) {
   if (req.method !== "POST") return send(res, 404, { ok: false, error: "not found" }, cors);
   const body = await readJson(req);
   if (path === "/api/admin/keys") {
-    const tier = await getTier(clean(body.tier, 20));
+    const tier = await getGiveTier(clean(body.tier, 20));
     if (!tier) return send(res, 400, { ok: false, error: "ไม่พบแพ็กเกจ" }, cors);
     const count = Math.min(50, Math.max(1, Number(body.count) || 1));
     const discordId = clean(body.discord_id, 25).replace(/\D/g, "") || null;
@@ -2140,6 +2148,12 @@ async function handleAdmin(req, res, cors, path, url) {
       patch.sale_until = until ? until.toISOString() : null;
     }
     if (patch.sale_price === null) patch.sale_until = null;
+    if (GIFT_TIERS.has(id) || id === FREE_TIER) {
+      patch.is_active = false;
+      delete patch.price;
+      delete patch.sale_price;
+      delete patch.sale_until;
+    }
     const rows = await db(`key_tiers?id=eq.${q(id)}`, { method: "PATCH", body: patch, prefer: "return=representation" });
     if (rows.length) refreshPanels(true).catch((err) => console.error("panel refresh:", err.message));
     return send(res, rows.length ? 200 : 404, { ok: !!rows.length, tier: rows[0] }, cors);
@@ -2166,7 +2180,7 @@ async function handleAdmin(req, res, cors, path, url) {
       if (!(pts > 0 && pts <= 100000)) return send(res, 400, { ok: false, error: "จำนวนพอยต์ไม่ถูกต้อง" }, cors);
       row.points = pts;
     } else {
-      const tier = await getTier(clean(body.tier, 20));
+      const tier = await getGiveTier(clean(body.tier, 20));
       if (!tier) return send(res, 400, { ok: false, error: "ไม่พบแพ็กเกจ" }, cors);
       row.tier = tier.id;
     }
@@ -2501,7 +2515,7 @@ async function runCommand(name, opts, member, user, L = "th") {
   }
 
   if (name === "genkey") {
-    const tier = await getTier(opts.tier);
+    const tier = await getGiveTier(opts.tier);
     if (!tier) return { content: "ไม่พบแพ็กเกจนี้ หรือแพ็กเกจถูกปิดอยู่" };
     const count = Math.min(20, Math.max(1, Number(opts.count) || 1));
     const target = opts.user || null;
@@ -5151,7 +5165,7 @@ async function route(req, res) {
     res.writeHead(204, cors);
     return res.end();
   }
-  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "khontai-1" }, cors);
+  if (m === "GET" && path === "/") return send(res, 200, { ok: true, service: "zerohub-api", build: "boost17-1" }, cors);
   if (m === "GET" && path.startsWith("/assets/")) return handleAsset(req, res, path.slice(8));
   if (m === "POST" && path === "/api/contact") return handleContact(req, res, cors);
   if (m === "GET" && path === "/api/script/ZeroHub") return handleLoader(req, res);
